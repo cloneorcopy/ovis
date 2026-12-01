@@ -145,6 +145,15 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   An Ovis herdr plugin already switched to herdr-core in Settings > About > Terminals is moved on the
   next install: its server is stopped, its settings and token carried over, and the plugin removed.
   ([#5030](https://github.com/devswha/ovis/pull/5030))
+- The desktop app opens your account's other PCs itself once you sign in, the way the phone app and
+  app.ovis.sh do: its sign-in registers a key of its own ("Ovis Desktop (Mac)"), and the sidebar lists
+  every PC that key opens, checked through the relay, each a click away with full control. A desktop
+  app signed in before this asks once to sign in again.
+  ([#5138](https://github.com/devswha/ovis/pull/5138))
+- The composer's model pill switches a plain pi's model and thinking level, among pi's scoped
+  models, through the web UI's pi extension: run `bun scripts/install-pi-integration.ts` again and
+  restart pi.
+  ([#5160](https://github.com/devswha/ovis/pull/5160) by @ricardofelixb)
 
 ### Changed
 - Add a connection shows each thing in one place: the six-digit code under **Pair with a code**, made
@@ -740,6 +749,9 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   clear the text in the terminal first, and nothing is typed later. A message herdr-core had already
   begun typing is reported as sent.
   ([#5142](https://github.com/devswha/ovis/pull/5142))
+- On herdr, Claude Code's input cursor and other reverse-video cells show again on a light theme:
+  they are drawn in the theme's colours instead of white.
+  ([#5140](https://github.com/devswha/ovis/pull/5140))
 
 ## [0.5.13] - 2026-11-28
 
