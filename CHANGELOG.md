@@ -169,6 +169,10 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   30 idle minutes; agy answers through its own /btw, or from a summary when its terminal cannot take
   one. Other agents say they cannot take side questions; OMP keeps its own /btw.
   ([#5165](https://github.com/devswha/ovis/pull/5165))
+- Claude Code, Codex, and GitHub Copilot launched from Ovis can use the desktop app's built-in
+  browser. Each launch keeps its sign-ins separate. Watch the agent's tabs or take control from
+  the Browser panel.
+  ([#5144](https://github.com/devswha/ovis/pull/5144))
 
 ### Changed
 - Add a connection shows each thing in one place: the six-digit code under **Pair with a code**, made
@@ -368,6 +372,13 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   the plain `herdr-core`, signed with the app, not the separate Herdr Core app. An app update moves
   the running core to 0.1.23 and keeps its terminals.
   ([#5153](https://github.com/devswha/ovis/pull/5153))
+- Desktop app: an agent given the built-in browser (Settings → Browser) now drives its
+  tabs with Playwright MCP, through an endpoint on this computer that shows it only its own tabs.
+  The agent also finds that endpoint in `OVIS_BROWSER_CDP_URL` (its key in the file
+  `OVIS_BROWSER_TOKEN_FILE` names), so a browser tool of its own can use the same tabs. OmO can be
+  given it too, and the Browser tool row says how many running agents have it. Ovis's own few
+  browser tools are gone. Blocked sites, the right panel and taking control work as before.
+  ([#5144](https://github.com/devswha/ovis/pull/5144))
 
 ### Removed
 - The choice to sign into an existing account or create a new one on a first GitHub or Google sign-in
