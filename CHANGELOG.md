@@ -78,7 +78,7 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   ([#5028](https://github.com/devswha/ovis/pull/5028))
 - Agent Inbox rows show the tab's title (an auto-title, a rename or the learned first line) small
   beside the agent's name, and an open thread's header uses it as its name, so several agents in
-  one project tell apart. by @jimbb
+  one project tell apart.
   ([#4298](https://github.com/devswha/ovis/pull/4298) by @jimbb)
 - **Ask to join** now reaches a phone of the account with Ovis closed: the phone app, signed in and with
   notifications allowed, gets an "Ovis" notification, and tapping it opens the PC where the device waits, with
@@ -588,7 +588,7 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   another boot's.
   ([#5049](https://github.com/devswha/ovis/pull/5049) by @Noobear)
 - omp questions answer from Chat again: a typed Other answer is accepted in omp 18, and omp 19 shows a
-  question asked in the older list form with its clean options and descriptions, by @pt-act.
+  question asked in the older list form with its clean options and descriptions.
   ([#5113](https://github.com/devswha/ovis/pull/5113) by @pt-act)
 - A password typed at a terminal's prompt right after the terminal was resized is no longer kept in
   a draft when the connection is down: a screen still being redrawn can no longer make Ovis think the

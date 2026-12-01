@@ -9,14 +9,14 @@
         "Agents can start agents on your other PCs."
       ],
       "improved": [
-        "Settings is grouped by topic down the left, with shorter pages.",
-        "Each PC shows how it is reached; right-click it for its menu.",
-        "Terminal history scrolls smoothly with a trackpad or a finger.",
-        "Ask to join rings your phone even when Ovis is closed.",
+        "Settings groups its pages by topic down the left.",
+        "Each PC in the sidebar says how it is reached.",
+        "Terminal history on herdr-core scrolls smoothly.",
+        "Ask to join reaches your phone even when Ovis is closed.",
         "Ovis starts its server again by itself after a crash."
       ],
       "fixed": [
-        "Antigravity approvals, questions and file edits work in Chat.",
+        "Antigravity file edits ask in Chat with an approval card.",
         "Typing with Chinese, Korean and phone keyboards is more reliable.",
         "The phone's lost-connection mark clears once the PC is back.",
         "Starting and stopping Ovis on Windows is more reliable.",
@@ -32,14 +32,14 @@
         "에이전트가 내 다른 PC에서도 에이전트를 띄울 수 있어요."
       ],
       "improved": [
-        "설정이 왼쪽에 주제별로 묶이고 페이지가 짧아졌어요.",
-        "PC마다 연결 방법이 보이고, 오른쪽 클릭으로 메뉴를 열어요.",
-        "트랙패드나 손가락으로 터미널 기록이 부드럽게 스크롤돼요.",
-        "Ovis가 닫혀 있어도 참여 요청이 폰에서 울려요.",
-        "서버가 멈추면 Ovis가 알아서 다시 켜요."
+        "설정 페이지가 왼쪽에 주제별로 묶였어요.",
+        "사이드바의 PC마다 어떻게 연결되는지 보여요.",
+        "herdr-core에서 터미널 기록이 부드럽게 스크롤돼요.",
+        "Ovis가 닫혀 있어도 참여 요청이 폰에 도착해요.",
+        "서버가 멈추면 Ovis가 서버를 알아서 다시 켜요."
       ],
       "fixed": [
-        "Antigravity의 승인·질문·파일 수정이 채팅에서 돼요.",
+        "Antigravity의 파일 수정이 채팅의 승인 카드로 물어봐요.",
         "중국어·한국어 입력기와 폰 키보드 입력이 더 안정적이에요.",
         "PC가 돌아오면 폰의 연결 끊김 표시가 바로 사라져요.",
         "Windows에서 Ovis 시작과 종료가 더 안정적이에요.",
@@ -55,14 +55,14 @@
         "エージェントが自分のほかの PC でもエージェントを起動できます。"
       ],
       "improved": [
-        "設定が左側でトピック別にまとまり、ページが短くなりました。",
-        "各 PC に接続方法が表示され、右クリックでメニューが開きます。",
-        "トラックパッドや指でターミナルの履歴がなめらかにスクロールします。",
-        "Ovis を閉じていても、参加リクエストがスマホで鳴ります。",
-        "サーバーが落ちても Ovis が自動で再起動します。"
+        "設定のページが左側でトピック別にまとまりました。",
+        "サイドバーの各 PC に接続方法が表示されます。",
+        "herdr-core でターミナルの履歴がなめらかにスクロールします。",
+        "Ovis を閉じていても、参加リクエストがスマホに届きます。",
+        "サーバーが落ちても Ovis がサーバーを自動で再起動します。"
       ],
       "fixed": [
-        "Antigravity の承認・質問・ファイル編集がチャットで動きます。",
+        "Antigravity のファイル編集がチャットの承認カードで確認されます。",
         "中国語・韓国語の入力方式とスマホのキーボード入力が安定しました。",
         "PC が戻るとスマホの接続切れ表示がすぐ消えます。",
         "Windows での Ovis の起動と停止が安定しました。",
@@ -78,14 +78,14 @@
         "智能体可以在你的其他 PC 上启动智能体。"
       ],
       "improved": [
-        "设置按主题在左侧分组，页面更简短。",
-        "每台 PC 显示连接方式，右键即可打开菜单。",
-        "用触控板或手指滚动终端历史更顺滑。",
-        "即使 Ovis 已关闭，加入请求也会在手机上响铃。",
-        "服务器崩溃后 Ovis 会自动重新启动。"
+        "设置页面按主题在左侧分组。",
+        "侧边栏中的每台 PC 都会显示连接方式。",
+        "在 herdr-core 上滚动终端历史更顺滑。",
+        "即使 Ovis 已关闭，加入请求也会送达手机。",
+        "服务器崩溃后，Ovis 会自动重启服务器。"
       ],
       "fixed": [
-        "Antigravity 的审批、提问和文件编辑可在聊天中使用。",
+        "Antigravity 的文件编辑会在聊天中以审批卡片询问。",
         "中文、韩文输入法和手机键盘输入更稳定。",
         "PC 恢复后，手机上的断线标记会立即消失。",
         "Windows 上启动和停止 Ovis 更稳定。",
