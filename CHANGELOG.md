@@ -173,6 +173,11 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   browser. Each launch keeps its sign-ins separate. Watch the agent's tabs or take control from
   the Browser panel.
   ([#5144](https://github.com/devswha/ovis/pull/5144))
+- With a supporting account service, manage registered devices in Settings → PCs & devices → Manage account, even when no PC is open. Removing a device ends its account sign-in; signing out also retires that sign-in's device key.
+  ([#5167](https://github.com/devswha/ovis/pull/5167))
+- A PC can require approval before a new account device connects. Allow it on that PC or on
+  an older device of the account. The switch is off by default.
+  ([#5167](https://github.com/devswha/ovis/pull/5167))
 
 ### Changed
 - Add a connection shows each thing in one place: the six-digit code under **Pair with a code**, made
@@ -379,6 +384,12 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   given it too, and the Browser tool row says how many running agents have it. Ovis's own few
   browser tools are gone. Blocked sites, the right panel and taking control work as before.
   ([#5143](https://github.com/devswha/ovis/pull/5143))
+- Your other devices now ask once when a new device signs in to your account, instead of asking
+  once per PC. An older device can block an unfamiliar sign-in even when no PC is open.
+  ([#5167](https://github.com/devswha/ovis/pull/5167))
+- Two PCs with the same name (two cloud VMs both called "cursor") are told apart in the sidebar and in
+  My PCs by the start of their relay ID ("cursor · 0105"); nothing is renamed or hidden.
+  ([#5167](https://github.com/devswha/ovis/pull/5167))
 
 ### Removed
 - The choice to sign into an existing account or create a new one on a first GitHub or Google sign-in
