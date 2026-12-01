@@ -2,18 +2,18 @@
   "0.5.14": {
     "en": {
       "new": [
-        "Pick an element in the built-in browser and attach it to Chat.",
-        "Change an agent's model and effort from the message box.",
-        "Build your own phone key bar, with an arrow pad and your keys.",
-        "Bring a pane from another tab into this one.",
-        "Agents can start agents on your other PCs."
+        "Agents can use the desktop app's built-in browser.",
+        "Watch and take over an agent's browser on a PC from any device.",
+        "Ask a side question with /btw and keep the chat going.",
+        "The desktop app opens your account's PCs after one sign-in.",
+        "Change an agent's model and effort from the message box."
       ],
       "improved": [
         "Settings groups its pages by topic down the left.",
-        "Each PC in the sidebar says how it is reached.",
-        "Terminal history on herdr-core scrolls smoothly.",
+        "Build your own phone key bar, with an arrow pad and your keys.",
+        "See and remove your account's sign-in devices in Settings.",
         "Ask to join reaches your phone even when Ovis is closed.",
-        "Ovis starts its server again by itself after a crash."
+        "The desktop app brings herdr-core 0.1.23."
       ],
       "fixed": [
         "Antigravity file edits ask in Chat with an approval card.",
@@ -25,18 +25,18 @@
     },
     "ko": {
       "new": [
-        "내장 브라우저에서 요소를 골라 채팅에 붙일 수 있어요.",
-        "메시지 입력칸에서 에이전트의 모델과 추론 수준을 바꿀 수 있어요.",
-        "방향키 패드와 내 키로 폰 키 바를 직접 꾸밀 수 있어요.",
-        "다른 탭의 패널을 지금 탭으로 가져올 수 있어요.",
-        "에이전트가 내 다른 PC에서도 에이전트를 띄울 수 있어요."
+        "에이전트가 데스크톱 앱의 내장 브라우저를 쓸 수 있어요.",
+        "PC에서 에이전트가 쓰는 브라우저를 어느 기기에서나 보고 넘겨받을 수 있어요.",
+        "/btw로 대화를 멈추지 않고 곁가지 질문을 할 수 있어요.",
+        "데스크톱 앱이 한 번 로그인하면 계정의 PC들을 열어요.",
+        "메시지 입력칸에서 에이전트의 모델과 추론 수준을 바꿀 수 있어요."
       ],
       "improved": [
         "설정 페이지가 왼쪽에 주제별로 묶였어요.",
-        "사이드바의 PC마다 어떻게 연결되는지 보여요.",
-        "herdr-core에서 터미널 기록이 부드럽게 스크롤돼요.",
+        "방향키 패드와 내 키로 폰 키 바를 직접 꾸밀 수 있어요.",
+        "설정에서 계정에 로그인한 기기를 보고 지울 수 있어요.",
         "Ovis가 닫혀 있어도 참여 요청이 폰에 도착해요.",
-        "서버가 멈추면 Ovis가 서버를 알아서 다시 켜요."
+        "데스크톱 앱에 herdr-core 0.1.23이 들어 있어요."
       ],
       "fixed": [
         "Antigravity의 파일 수정이 채팅의 승인 카드로 물어봐요.",
@@ -48,18 +48,18 @@
     },
     "ja": {
       "new": [
-        "内蔵ブラウザで要素を選んでチャットに添付できます。",
-        "メッセージ欄からエージェントのモデルと推論レベルを変えられます。",
-        "矢印パッドや自分のキーで、スマホのキーバーを作れます。",
-        "ほかのタブのペインをこのタブに移せます。",
-        "エージェントが自分のほかの PC でもエージェントを起動できます。"
+        "エージェントがデスクトップアプリの内蔵ブラウザを使えます。",
+        "PC 上のエージェントのブラウザを、どの端末からでも見て操作を引き継げます。",
+        "/btw で会話を止めずに横道の質問ができます。",
+        "デスクトップアプリは一度サインインするとアカウントの PC を開きます。",
+        "メッセージ欄からエージェントのモデルと推論レベルを変えられます。"
       ],
       "improved": [
         "設定のページが左側でトピック別にまとまりました。",
-        "サイドバーの各 PC に接続方法が表示されます。",
-        "herdr-core でターミナルの履歴がなめらかにスクロールします。",
+        "矢印パッドや自分のキーで、スマホのキーバーを作れます。",
+        "設定でアカウントにサインインしたデバイスを確認・削除できます。",
         "Ovis を閉じていても、参加リクエストがスマホに届きます。",
-        "サーバーが落ちても Ovis がサーバーを自動で再起動します。"
+        "デスクトップアプリに herdr-core 0.1.23 が入りました。"
       ],
       "fixed": [
         "Antigravity のファイル編集がチャットの承認カードで確認されます。",
@@ -71,18 +71,18 @@
     },
     "zh": {
       "new": [
-        "可以在内置浏览器中选取元素并附加到聊天中。",
-        "在消息框中切换智能体的模型和推理强度。",
-        "用方向键盘和自定义按键打造手机按键栏。",
-        "可以把其他标签页的窗格移到当前标签页。",
-        "智能体可以在你的其他 PC 上启动智能体。"
+        "智能体可以使用桌面应用的内置浏览器。",
+        "可在任何设备上查看并接管 PC 上智能体的浏览器。",
+        "用 /btw 提出旁支问题，对话照常进行。",
+        "桌面应用登录一次即可打开账户中的 PC。",
+        "在消息框中切换智能体的模型和推理强度。"
       ],
       "improved": [
         "设置页面按主题在左侧分组。",
-        "侧边栏中的每台 PC 都会显示连接方式。",
-        "在 herdr-core 上滚动终端历史更顺滑。",
+        "用方向键盘和自定义按键打造手机按键栏。",
+        "在设置中查看并移除登录到账户的设备。",
         "即使 Ovis 已关闭，加入请求也会送达手机。",
-        "服务器崩溃后，Ovis 会自动重启服务器。"
+        "桌面应用附带 herdr-core 0.1.23。"
       ],
       "fixed": [
         "Antigravity 的文件编辑会在聊天中以审批卡片询问。",
