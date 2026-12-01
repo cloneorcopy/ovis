@@ -378,7 +378,7 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   `OVIS_BROWSER_TOKEN_FILE` names), so a browser tool of its own can use the same tabs. OmO can be
   given it too, and the Browser tool row says how many running agents have it. Ovis's own few
   browser tools are gone. Blocked sites, the right panel and taking control work as before.
-  ([#5144](https://github.com/devswha/ovis/pull/5144))
+  ([#5143](https://github.com/devswha/ovis/pull/5143))
 
 ### Removed
 - The choice to sign into an existing account or create a new one on a first GitHub or Google sign-in
