@@ -324,6 +324,14 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 - From 769px a lone pane under the header's tabs no longer draws its own `⋯` below the header's:
   its actions (split, zoom, bring a pane, rename and close the tab) are in the header's More.
   ([#4984](https://github.com/devswha/ovis/pull/4984))
+- The key bar's Input line switch, Paste and Attach files are keys of the bar: Edit key bar moves
+  them, takes them off and puts them back like any other key. Lean and Basic no longer show the
+  Input line switch: add it in Edit key bar to keep it on the bar, or switch between Direct typing
+  and Input line in Settings, Terminal, Terminal input mode. A custom bar saved before keeps it.
+  ([#5137](https://github.com/devswha/ovis/pull/5137))
+- A new device starts on the Lean key bar layout, and Restore defaults brings Lean back. A layout
+  chosen before stays.
+  ([#5137](https://github.com/devswha/ovis/pull/5137))
 
 ### Removed
 - The choice to sign into an existing account or create a new one on a first GitHub or Google sign-in
@@ -383,9 +391,6 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 - Antigravity's question card is no longer offered once agy has exited or been suspended to a shell
   that left its last question on screen, so an answer can no longer press Enter in that shell.
   ([#4967](https://github.com/devswha/ovis/pull/4967))
-- On Windows, Antigravity no longer shows as signed out while `agy` is signed in: Ovis now reads the
-  sign-in agy keeps in Windows Credential Manager, so its account and usage appear.
-  ([#5039](https://github.com/devswha/ovis/pull/5039))
 - Antigravity (`agy`) 1.5.19 questions: an answer typed in Chat's **Or type your own answer** box reaches agy again.
   Agy 1.5.19 draws its write-in field without the `> ` mark Ovis looked for, so the card typed nothing and left agy
   waiting.
