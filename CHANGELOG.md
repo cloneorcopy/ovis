@@ -729,6 +729,12 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   not identify, which is reported as a failed stop, and it ends the server only through a handle
   whose creation time is the one it checked.
   ([#4968](https://github.com/devswha/ovis/pull/4968))
+- A chat message to a pane on herdr-core 0.1.20 or newer no longer fails after 10 seconds while text
+  typed in that terminal is still unsent, only to be typed there later. After a few seconds Ovis asks
+  herdr-core to drop the message. Once herdr-core confirms it was dropped, the chat says to send or
+  clear the text in the terminal first, and nothing is typed later. A message herdr-core had already
+  begun typing is reported as sent.
+  ([#5142](https://github.com/devswha/ovis/pull/5142))
 
 ## [0.5.13] - 2026-11-28
 

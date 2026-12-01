@@ -2,11 +2,11 @@
   "0.5.14": {
     "en": {
       "new": [
-        "Agents can use the desktop app's built-in browser.",
-        "Ask a side question with /btw and keep the chat going.",
+        "Pick an element in the built-in browser and attach it to Chat.",
         "Change an agent's model and effort from the message box.",
         "Build your own phone key bar, with an arrow pad and your keys.",
-        "See and remove the devices that sign in to your account."
+        "Bring a pane from another tab into this one.",
+        "Agents can start agents on your other PCs."
       ],
       "improved": [
         "Settings is grouped by topic down the left, with shorter pages.",
@@ -25,11 +25,11 @@
     },
     "ko": {
       "new": [
-        "에이전트가 데스크톱 앱의 내장 브라우저를 쓸 수 있어요.",
-        "/btw로 대화를 멈추지 않고 곁가지 질문을 할 수 있어요.",
+        "내장 브라우저에서 요소를 골라 채팅에 붙일 수 있어요.",
         "메시지 입력칸에서 에이전트의 모델과 추론 수준을 바꿀 수 있어요.",
         "방향키 패드와 내 키로 폰 키 바를 직접 꾸밀 수 있어요.",
-        "계정에 로그인한 기기를 보고 지울 수 있어요."
+        "다른 탭의 패널을 지금 탭으로 가져올 수 있어요.",
+        "에이전트가 내 다른 PC에서도 에이전트를 띄울 수 있어요."
       ],
       "improved": [
         "설정이 왼쪽에 주제별로 묶이고 페이지가 짧아졌어요.",
@@ -48,11 +48,11 @@
     },
     "ja": {
       "new": [
-        "エージェントがデスクトップアプリの内蔵ブラウザを使えます。",
-        "/btw で会話を止めずに横道の質問ができます。",
+        "内蔵ブラウザで要素を選んでチャットに添付できます。",
         "メッセージ欄からエージェントのモデルと推論レベルを変えられます。",
         "矢印パッドや自分のキーで、スマホのキーバーを作れます。",
-        "アカウントにサインインしたデバイスを確認・削除できます。"
+        "ほかのタブのペインをこのタブに移せます。",
+        "エージェントが自分のほかの PC でもエージェントを起動できます。"
       ],
       "improved": [
         "設定が左側でトピック別にまとまり、ページが短くなりました。",
@@ -71,11 +71,11 @@
     },
     "zh": {
       "new": [
-        "智能体可以使用桌面应用的内置浏览器。",
-        "用 /btw 提出旁支问题，对话照常进行。",
+        "可以在内置浏览器中选取元素并附加到聊天中。",
         "在消息框中切换智能体的模型和推理强度。",
         "用方向键盘和自定义按键打造手机按键栏。",
-        "查看并移除登录到你账户的设备。"
+        "可以把其他标签页的窗格移到当前标签页。",
+        "智能体可以在你的其他 PC 上启动智能体。"
       ],
       "improved": [
         "设置按主题在左侧分组，页面更简短。",
