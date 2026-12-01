@@ -154,6 +154,11 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   models, through the web UI's pi extension: run `bun scripts/install-pi-integration.ts` again and
   restart pi.
   ([#5160](https://github.com/devswha/ovis/pull/5160) by @ricardofelixb)
+- From this release on, the older Mac app (Ovis.dmg) shows one line that the new desktop app is
+  out, with a link to its download. It says that the desktop app does not show this Mac's herdr
+  terminals, and to choose Keep Both when Finder asks, so both apps stay. Closing it keeps it
+  closed.
+  ([#5155](https://github.com/devswha/ovis/pull/5155))
 
 ### Changed
 - Add a connection shows each thing in one place: the six-digit code under **Pair with a code**, made
@@ -341,6 +346,9 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 - A new device starts on the Lean key bar layout, and Restore defaults brings Lean back. A layout
   chosen before stays.
   ([#5137](https://github.com/devswha/ovis/pull/5137))
+- The beta page's Mac download gives the desktop app's beta (Apple silicon) instead of the older
+  Mac app.
+  ([#5155](https://github.com/devswha/ovis/pull/5155))
 
 ### Removed
 - The choice to sign into an existing account or create a new one on a first GitHub or Google sign-in
