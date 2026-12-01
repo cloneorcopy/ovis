@@ -159,6 +159,9 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   terminals, and to choose Keep Both when Finder asks, so both apps stay. Closing it keeps it
   closed.
   ([#5155](https://github.com/devswha/ovis/pull/5155))
+- A small warning beside a PC's name says when logging out will stop its programs and how to
+  keep them running.
+  ([#5153](https://github.com/devswha/ovis/pull/5153))
 
 ### Changed
 - Add a connection shows each thing in one place: the six-digit code under **Pair with a code**, made
@@ -349,6 +352,15 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 - The beta page's Mac download gives the desktop app's beta (Apple silicon) instead of the older
   Mac app.
   ([#5155](https://github.com/devswha/ovis/pull/5155))
+- Agent state ages use the time herdr-core reports when available, including after an Ovis restart.
+  ([#5153](https://github.com/devswha/ovis/pull/5153))
+- The desktop app and **Install herdr-core** in Settings bring herdr-core 0.1.23 (was 0.1.17), with
+  its fixes since: the core recovers from a full disk, a second core with another state folder no
+  longer takes over the running one, PowerShell 7 and other programs under system PATH entries are
+  found on Windows, and the core starts on older Linux with systemd 239. On macOS the app still ships
+  the plain `herdr-core`, signed with the app, not the separate Herdr Core app. An app update moves
+  the running core to 0.1.23 and keeps its terminals.
+  ([#5153](https://github.com/devswha/ovis/pull/5153))
 
 ### Removed
 - The choice to sign into an existing account or create a new one on a first GitHub or Google sign-in
