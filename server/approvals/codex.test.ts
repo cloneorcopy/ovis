@@ -879,13 +879,30 @@ describe("Ovis on the pane's Codex server", () => {
       expect(await sent).toMatchObject({ turn: "started" });
     });
 
-    it("tells that first turn's end where it ended before Ovis's resume took, so Codex told its turn/completed to no one Ovis", async () => {
+    it.each(["its idle status", "a first resume answered idle"])("tells that first turn's end by %s where Ovis did not follow the thread, as Codex told its turn/completed to no one Ovis", async (by) => {
       const codex = await fresh();
       const turn = await taken(codex);
-      codex.resumeWith(THREAD, thread("idle"));
+      if (by === "its idle status") codex.refuseResume(THREAD);
+      else codex.resumeWith(THREAD, thread("idle"));
+      const before = codex.received.length;
       codex.send({ method: "thread/status/changed", params: { threadId: THREAD, status: { type: "active", activeFlags: [] } } });
-      codex.send({ method: "thread/status/changed", params: { threadId: THREAD, status: { type: "idle" } } });
+      // the server answers the resume this starts as it takes it: whatever is sent after comes behind that answer
+      await codex.next((message) => message["method"] === "thread/resume" && (message["params"] as Message)["threadId"] === THREAD && codex.received.indexOf(message) >= before);
+      if (by === "its idle status") {
+        expect(await soFar(codex, turn.over)).toBe("pending");
+        codex.send({ method: "thread/status/changed", params: { threadId: THREAD, status: { type: "idle" } } });
+      }
       expect(await soFar(codex, turn.over)).toBe(true);
+    });
+
+    it("sends no second turn on the announced thread after a first that named no turn back", async () => {
+      const codex = await fresh();
+      const sent = send();
+      const start = await request(codex, "turn/start");
+      codex.send({ id: start["id"], error: { code: -32603, message: "internal error" } });
+      expect(await sent).toBe("unknown");
+      expect(await send()).toBe("unsent");
+      expect(codex.received.filter((message) => message["method"] === "turn/start")).toHaveLength(1);
     });
 
     it("takes no late idle announcement over the turn the thread was since heard to run", async () => {

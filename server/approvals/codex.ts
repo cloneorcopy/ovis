@@ -559,6 +559,8 @@ class Connection {
     // read again after the lookup: a turn may have started meanwhile
     if (!ready()) return taken();
     if (!mayWrite()) return "unsent";
+    // the shortcut of a thread as Codex announced it holds for one request: whatever comes back, a turn may run now
+    this.fresh = null;
     // an output schema constrains this turn's final message (0.171.0 TurnStartParams.outputSchema)
     const reply = await this.within("turn/start", { threadId, clientUserMessageId: clientId, input: [{ type: "text", text: input, text_elements: [] }], ...(outputSchema && { outputSchema }) });
     if (reply === "unknown") return "unknown";
@@ -570,7 +572,6 @@ class Connection {
     // thread ran none then): a thread's turns come one after another, so this one is over
     if (this.completed.includes(turn["id"]) || (this.runningTurn !== null && this.runningTurn !== turn["id"])) return { turn: "started", over: Promise.resolve(true) };
     // the turn runs from now on, though its turn/started may come later: a second send waits for it
-    this.fresh = null;
     this.runs = true;
     this.runningTurn = turn["id"];
     return { turn: "started", over: this.turnEnd(turn["id"]) };
