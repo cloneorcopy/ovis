@@ -3,7 +3,7 @@ import { CalendarClock, Check, ChevronDown, ChevronRight, ChevronUp, Compass, Ey
 
 import type { AgentCatalogRow } from "../../shared/agent-catalog.ts";
 import type { AgentModelChoice, AgentModelsMissing } from "../../shared/agent-models.ts";
-import { BROWSER_TOOLS, BUILT_IN_BROWSER_TOOL, browserToolCommand, browserToolsFor, type BrowserToolAgent, type BrowserToolChoice } from "../../shared/browser-tools.ts";
+import { BROWSER_TOOLS, BUILT_IN_BROWSER_TOOL, browserToolsFor, type BrowserToolAgent, type BrowserToolChoice } from "../../shared/browser-tools.ts";
 import type { AgentIntegration, CLIProxyStatus, ProviderUsage, UsageProviderId } from "../../shared/protocol.ts";
 import type { UsageLoginRequest } from "../../shared/usage-login.ts";
 
@@ -178,8 +178,10 @@ export function BrowserToolRow({ agent, label, mark }: { agent: BrowserToolAgent
         : builtIn
         ? t("The agent drives tabs of its own in this app's built-in browser: Ovis adds Playwright MCP pointed at them, and gives the agent their address for a browser tool of its own. Your blocked sites apply, and its tabs keep cookies apart from yours. Applies from the next start; an agent started from a terminal is not changed.")
         : t("A browser the agent can drive: Ovis adds an MCP server at a fixed version when it starts this agent. That browser uses a profile of its own, without your sign-ins, and Ovis does not watch or limit it. Applies from the next start; an agent started from a terminal is not changed.")}
+      // where the tool's start command was: Ovis fills its endpoint and token in at each launch, so a copy could not work,
+      // and the line says which agents get the tool instead (one typed in a terminal never does)
       condition={shown === undefined ? undefined : <>
-        <code className="settings-integration-command">{browserToolCommand(shown, "").join(" ")}</code>
+        <span className="settings-condition">{t("Only agents started with Ovis's + button get it: {command} typed in a terminal does not.", { command: agent })}</span>
         {holders !== null && <span className="settings-condition" role="status">{holders > 0
           ? t("Running now with this browser: {count}", { count: holders })
           : t("None running has it yet: start a new one from Ovis.")}</span>}

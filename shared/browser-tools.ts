@@ -90,7 +90,7 @@ export function withBuiltInBrowserTool(choices: BrowserToolChoices, offered: boo
 
 /**
  * The command the agent runs for the tool. The built-in browser's is Playwright MCP without a profile of its own (it
- * drives the app's agent tabs), started by the server's `browser-cdp` entry, shown as `ovis-server browser-cdp` without `builtIn`.
+ * drives the app's agent tabs), started by the server's `browser-cdp` entry, given this launch's endpoint and token file by `builtIn`.
  */
 export function browserToolCommand(tool: BrowserToolId, platform: string, builtIn?: BuiltInBrowserLaunch): [string, ...string[]] {
   if (tool === BUILT_IN_BROWSER_TOOL) {
