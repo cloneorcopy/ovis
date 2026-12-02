@@ -29,7 +29,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { PaneContext } from "../../shared/protocol.ts";
 import { settingsFile } from "../claude-settings-file.ts";
 import { readStateDocument, writeStateDocument } from "../state-document.ts";
@@ -455,7 +455,8 @@ export class ApprovalHub {
       this.dropKey(keyDigest(key));
       return unchanged;
     }
-    const files = hooked.flatMap((arg) => isAbsolute(arg) && dirname(arg) === this.dir ? [basename(arg)] : []);
+    // settingsFile names them by the folder resolved (a state folder may be given relative)
+    const files = hooked.flatMap((arg) => isAbsolute(arg) && dirname(arg) === resolve(this.dir) ? [basename(arg)] : []);
     const launch = { key, paneId, adapter, ...(files.length > 0 && { files }) };
     this.launches.set(keyDigest(key), launch);
     if (adapter.context !== undefined) this.contexts.set(paneId, { launch, seen: false });

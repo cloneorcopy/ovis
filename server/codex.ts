@@ -3370,9 +3370,14 @@ async function tmuxRollout(paneId: string, home: string, found: Awaited<ReturnTy
  * one file its process holds open, or the one conversation its own app server runs. Never a screen match or a report.
  */
 export async function codexShownRollout(paneId: string, home = defaultCodexHome()): Promise<string | null> {
-  const { codexProcesses, processes, open } = await openRollouts(paneId, home);
+  const { codexProcesses, processes, open, held, complete } = await openRollouts(paneId, home);
   if (codexProcesses.length === 0 || processes.startsWith("tmux:") || open.size > 1) return null;
-  if (open.size === 1) return [...open][0]!;
+  // held only as codexTranscriptPath holds it proven: the whole descriptor scan read, the file's one identity known
+  if (open.size === 1) {
+    const [only] = open;
+    return complete && held.has(only!) ? only! : null;
+  }
+  if (!complete) return null;
   const told = await servedRollouts(paneId, codexProcesses, home);
   return told !== null && "only" in told ? told.only.path : null;
 }
