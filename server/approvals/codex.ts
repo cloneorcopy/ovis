@@ -26,7 +26,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdtempSync, readlinkSync, realpathSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { meetsMinVersion } from "../../shared/agent-catalog.ts";
+import { meetsMinVersion, parseVersion } from "../../shared/agent-catalog.ts";
 import { terminalWire } from "../../shared/agent-descriptions.ts";
 import type { PaneContext } from "../../shared/protocol.ts";
 import { shellCommandLine } from "../shell-agent.ts";
@@ -38,8 +38,14 @@ import type { ApprovalDecision, ApprovalHub, ApprovalRequest, ApprovalSource } f
 /** The Codex versions measured with a TUI on its own server: its description's `tested.sdk` (shared/agents/codex.json). */
 const MEASURED = terminalWire("codex")!.tested.sdk!;
 
+/**
+ * Whether `version` is one measured, read as the server's `initialize` names it (its first dotted number): a suffix such
+ * as `-alpha.1` or `+vendor` neither lets a version through at launch that the server's own answer then refuses, nor
+ * keeps one out.
+ */
 export function supportsCodexServer(version: string): boolean {
-  return meetsMinVersion(version, MEASURED.from) && !meetsMinVersion(version, MEASURED.below);
+  const numeric = parseVersion(version);
+  return numeric !== null && meetsMinVersion(numeric, MEASURED.from) && !meetsMinVersion(numeric, MEASURED.below);
 }
 
 const toldOutside = new Set<string>();
@@ -1191,7 +1197,7 @@ export class CodexServers {
     this.forget(paneId);
     if (this.stopped || version === null) return null;
     if (!supportsCodexServer(version)) {
-      tellOutside(version);
+      tellOutside(parseVersion(version) ?? version);
       return null;
     }
     const split = serverArgs(args ?? []);

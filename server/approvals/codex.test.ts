@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Server, ServerWebSocket } from "bun";
 
-import { createHash } from "node:crypto";
+import { createHash, randomInt } from "node:crypto";
 import { chmodSync, symlinkSync } from "node:fs";
 import { codexAnswer, codexCard, codexDecision, CodexServers, launcherScript, onServedStatus, privateChain, privateFolder, serverArgs, servedQuestions, servedStatus, servedTurnEnd, servedPlan, servedTurn, servesCommands, serverSocket, shellScript, supportsCodexServer, servedModels, servedModelChange } from "./codex.ts";
 import * as rollout from "../codex.ts";
@@ -194,6 +194,10 @@ describe("which launches run on their own server", () => {
     expect(supportsCodexServer("0.173.0")).toBe(true);
     expect(supportsCodexServer("0.168.9")).toBe(false);
     expect(supportsCodexServer("0.174.0")).toBe(false);
+    // read as the server's initialize names it: a suffix neither lets a version through nor keeps one out
+    expect(supportsCodexServer("0.174.0+vendor")).toBe(false);
+    expect(supportsCodexServer("0.175.0-alpha.6")).toBe(false);
+    expect(supportsCodexServer("0.173.0-alpha.5")).toBe(true);
     expect(serverArgs(["--sandbox", "read-only", "--ask-for-approval", "on-request", "--model", "gpt-6", "-c", "model_reasoning_effort=high", "--", "hi -c x"]))
       .toEqual({ server: ["-c", "model_reasoning_effort=high"], tui: ["--sandbox", "read-only", "--ask-for-approval", "on-request", "--model", "gpt-6", "-c", "model_reasoning_effort=high", "--", "hi -c x"] });
     expect(serverArgs(["--config=a=1", "--enable", "x"])?.server).toEqual(["--config", "a=1", "--enable", "x"]);
@@ -208,11 +212,12 @@ describe("which launches run on their own server", () => {
     cleanups.push(() => servers.stop());
     const warned = spyOn(console, "warn").mockImplementation(() => {});
     cleanups.push(() => warned.mockRestore());
-    expect(servers.launch("w1:p1", ["--model", "m"], "0.168.3")).toBeNull();
-    expect(servers.launch("w1:p1", ["--model", "m"], "0.174.2")).toBeNull();
-    expect(servers.launch("w1:p1", ["--model", "m"], "0.174.2")).toBeNull();
-    // a version not measured is said in the server's log, once
-    expect(warned.mock.calls.map(([line]) => String(line).match(/Codex (\S+) is outside/)?.[1])).toEqual(["0.168.3", "0.174.2"]);
+    // versions no other run of this process has launched: the log names each once per process
+    const older = `0.168.${randomInt(1_000, 1_000_000)}`, newer = `0.174.${randomInt(1_000, 1_000_000)}`;
+    expect(servers.launch("w1:p1", ["--model", "m"], older)).toBeNull();
+    expect(servers.launch("w1:p1", ["--model", "m"], newer)).toBeNull();
+    expect(servers.launch("w1:p1", ["--model", "m"], `${newer}-alpha.1`)).toBeNull();
+    expect(warned.mock.calls.map(([line]) => String(line).match(/Codex (\S+) is outside/)?.[1])).toEqual([older, newer]);
     expect(servers.launch("w1:p1", ["--model", "m"], "0.173.0")).not.toBeNull();
     expect(servers.launch("w1:p1", ["resume", "x"], "0.171.0")).toBeNull();
     expect(servers.launch("w1:p1", ["--model", "m"], null)).toBeNull();
@@ -1376,11 +1381,12 @@ describe("Ovis on the pane's Codex server", () => {
   it("leaves a server of a version not measured to the TUI and the screen", async () => {
     const warned = spyOn(console, "warn").mockImplementation(() => {});
     cleanups.push(() => warned.mockRestore());
-    const { hub, codex } = launched("0.174.0");
+    const version = `0.174.${randomInt(1_000, 1_000_000)}`;
+    const { hub, codex } = launched(version);
     await codex.connected;
     await codex.closed;
     expect(codex.received.map((message) => message["method"])).toEqual(["initialize"]);
-    expect(warned.mock.calls.some(([line]) => String(line).includes("Codex 0.174.0 is outside"))).toBeTrue();
+    expect(warned.mock.calls.some(([line]) => String(line).includes(`Codex ${version} is outside`))).toBeTrue();
     expect(hub.held("w1:p1")).toEqual([]);
     expect(servedTurnEnd("w1:p1")).toBeNull();
   });
