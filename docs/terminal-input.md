@@ -1,7 +1,8 @@
 # Terminal input
 
-The terminal keeps xterm.js and the herdr-owned PTY. Mobile input improvements live at the
-input boundary; the terminal screen is still rendered from the attach stream.
+libghostty draws the terminal and herdr owns the PTY. Keys, composition and the mouse go through
+`src/lib/terminalInput/`, adapted from xterm.js. Mobile input improvements live at that input
+boundary; the terminal screen is still rendered from the attach stream.
 
 ## Input modes and drafts
 

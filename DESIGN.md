@@ -473,16 +473,17 @@ pre-fill. The CSS blocks remain the color source; explicit repairs are recorded 
 
 ### Terminal theme
 
-xterm.js reads a JavaScript theme, not CSS, so `bun run generate:themes` copies these four tokens
-of every supported entry into `src/lib/themes.generated.ts`, and `terminalTheme()` hands them to
-xterm (`settings.test.ts` checks the match).
+The terminal (libghostty, `src/lib/ghostty/`) reads a JavaScript theme, not CSS, so
+`bun run generate:themes` copies these four tokens of every supported entry into
+`src/lib/themes.generated.ts`, and `terminalTheme()` hands them to the terminal (`settings.test.ts`
+checks the match).
 
 The amber dark and light values are generated in the Terminal rows of the table above.
 
-The xterm keys are `background` for `--term-bg`, `foreground` for `--term-fg`, `cursor` for
+The theme keys, which keep xterm's names, are `background` for `--term-bg`, `foreground` for `--term-fg`, `cursor` for
 `--term-cursor` and `selectionBackground` for `--term-selection`.
 
-Programs pick their own colors for one background, so xterm keeps a cell's text at 4.5:1 or more
+Programs pick their own colors for one background, so the terminal keeps a cell's text at 4.5:1 or more
 against the cell's background (`minimumContrastRatio`, WCAG AA): a foreground below it moves toward
 black or white. Dim text needs half that ratio, and box-drawing, block and powerline glyphs keep the
 program's color so borders and bars still meet the background. Claude Code's default dark theme draws its question titles in `#ffffff`,
@@ -762,7 +763,7 @@ floor of `--fs-meta` holds at scale 1 and only grows with it.
   it. Zed's terminal also draws taller rows than its font's line ("comfortable", 1.618, by
   default), and Warp defaults to 1.2.
 - Except in Ovis for Mac's window: WebKit there draws a font the user installed, but its canvas,
-  which xterm and the glyph fit measure with, sees only the system's fonts. The terminal leaves
+  which the terminal's cell size and the glyph fit measure with, sees only the system's fonts. The terminal leaves
   such a font out of its stack (`measurableFontStack`) and draws what Safari draws, Menlo with
   Hangul in Ovis Hangul Mono, rather than a grid measured in one font and drawn in another. It follows
   Zed and Warp, whose terminals size a cell with the font that draws it. VS Code's xterm.js
