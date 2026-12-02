@@ -6,7 +6,7 @@ import type { Server, ServerWebSocket } from "bun";
 
 import { createHash } from "node:crypto";
 import { chmodSync, symlinkSync } from "node:fs";
-import { codexAnswer, codexCard, codexDecision, CodexServers, launcherScript, onServedStatus, privateChain, privateFolder, serverArgs, servedQuestions, servedStatus, servedTurnEnd, servedPlan, servedTurn, servesCommands, serverSocket, shellScript, supportsCodexServer, servedModels, servedModelChange } from "./codex.ts";
+import { codexAnswer, codexCard, codexDecision, CodexServers, launcherScript, onServedStatus, privateChain, privateFolder, serverArgs, servedQuestions, servedStatus, servedTurnEnd, servedPlan, servedTurn, servedWaitsOnNone, servesCommands, serverSocket, shellScript, supportsCodexServer, servedModels, servedModelChange } from "./codex.ts";
 import * as rollout from "../codex.ts";
 import { ConversationMonitor } from "../conversation-monitor.ts";
 import { paneConversation } from "../conversation.ts";
@@ -860,17 +860,48 @@ describe("Ovis on the pane's Codex server", () => {
       expect(await sent).toMatchObject({ turn: "started" });
     });
 
-    it("starts the first turn of a thread Codex just started idle, which refuses a resume before that turn", async () => {
-      // a FAP child's Codex: its TUI starts the thread as Ovis connects, and 0.171.0 tells it idle with no turn yet
+    /** A FAP child's Codex: its TUI starts the thread as Ovis connects, told idle with no turn, and 0.171.0 refuses a resume before that turn. */
+    async function fresh() {
       const { codex } = launched("0.171.0", [THREAD]);
       codex.refuseResume(THREAD);
       await codex.next((message) => message["method"] === "thread/loaded/list");
       codex.send({ method: "thread/started", params: { thread: { id: THREAD, parentThreadId: null, ephemeral: false, status: { type: "idle" }, turns: [] } } });
       await read(codex);
+      return codex;
+    }
+    const thread = (status: string) => ({ id: THREAD, parentThreadId: null, ephemeral: false, status: { type: status, activeFlags: [] } });
+
+    it("starts the first turn of a thread Codex just started idle", async () => {
+      const codex = await fresh();
       const sent = send();
-      const start = await request(codex, "turn/start");
+      const start = await Promise.race([request(codex, "turn/start"), sent.then((answer) => { throw new Error(`nothing went: ${JSON.stringify(answer)}`); })]);
       codex.send({ id: start["id"], result: TURN.response });
       expect(await sent).toMatchObject({ turn: "started" });
+    });
+
+    it("tells that first turn's end where it ended before Ovis's resume took, so Codex told its turn/completed to no one Ovis", async () => {
+      const codex = await fresh();
+      const turn = await taken(codex);
+      codex.resumeWith(THREAD, thread("idle"));
+      codex.send({ method: "thread/status/changed", params: { threadId: THREAD, status: { type: "active", activeFlags: [] } } });
+      codex.send({ method: "thread/status/changed", params: { threadId: THREAD, status: { type: "idle" } } });
+      expect(await soFar(codex, turn.over)).toBe(true);
+    });
+
+    it("takes no late idle announcement over the turn the thread was since heard to run", async () => {
+      const { codex } = launched("0.171.0", [THREAD]);
+      codex.resumeWith(THREAD, thread("active"));
+      await codex.next((message) => message["method"] === "thread/resume");
+      codex.send({ method: "turn/started", params: { threadId: THREAD, turn: { id: "u1" } } });
+      codex.send({ method: "thread/started", params: { thread: { ...thread("idle"), turns: [] } } });
+      await read(codex);
+      expect(await send()).toMatchObject({ turn: "running" });
+      expect(codex.received.some((message) => message["method"] === "turn/start")).toBe(false);
+    });
+
+    it("does not tell question cards that none waits on a thread it never followed", async () => {
+      await fresh();
+      expect(servedWaitsOnNone("w1:p1")).toBe(false);
     });
 
     it.each(["another thread is loaded", "the sender may no longer write"])("sends nothing when %s", async (scenario) => {

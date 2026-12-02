@@ -339,7 +339,8 @@ class Connection {
   private readonly resumed = new Set<string>();
   /**
    * The pane's own thread while it is as Codex announced it: started idle, no turn run since. 0.171.0 refuses a resume
-   * before its first turn, so this is how Ovis knows no question of it waits and its first turn may start.
+   * before its first turn, so this is how startTurn knows no question of it waits and its first turn may start. Only
+   * there, where the thread is also the only one loaded: after a /resume the TUI may show another thread's question.
    */
   private fresh: string | null = null;
   /** Threads that are not the pane's own: subagents, and the ephemeral ones Codex runs aside (it titles a thread in one). */
@@ -544,7 +545,8 @@ class Connection {
    */
   async startTurn(threadId: string, input: string, clientId: string, mayWrite: () => boolean, outputSchema?: Record<string, unknown>): Promise<"unsent" | "unknown" | ServedTurn> {
     const own = (): boolean => !this.closed && this.sure && this.thread === threadId;
-    const ready = (): boolean => own() && this.runs === false && this.waitsOnNone() && this.held.size === 0;
+    const quiet = (): boolean => this.waitsOnNone() || (this.fresh === threadId && this.questions().length === 0);
+    const ready = (): boolean => own() && this.runs === false && quiet() && this.held.size === 0;
     const taken = (): ServedTurn | "unsent" => (own() ? this.running() : null) ?? "unsent";
     // which threads are loaded comes first: after a /resume or /new the TUI may show another, and a turn this one
     // runs is then no turn of the pane's to wait behind
@@ -687,6 +689,7 @@ class Connection {
       return;
     }
     this.subscribed.add(threadId);
+    const followed = this.resumed.has(threadId);
     this.resumed.add(threadId);
     const result = answer["result"];
     if (!isObject(result) || !isObject(result["thread"]) || result["thread"]["id"] !== threadId) return;
@@ -695,6 +698,8 @@ class Connection {
     this.started(thread, following !== undefined);
     if (this.thread === threadId) {
       this.threadRuns(runsTurn(thread["status"]));
+      // the first resume found the thread at rest: a turn that ran before it took ended unheard (no turn/completed)
+      if (!followed && this.runs === false) this.tellTurnEnds(true);
       this.resumedActive = this.runs === true;
       // The reply seeds the snapshot; don't replace a live notification received in the meantime.
       if (this.settings === before || this.settings === undefined || this.settings.initial) this.tellSettings(result, "resume");
@@ -797,7 +802,7 @@ class Connection {
 
   /** Whether the server is known to wait on no question of the pane's own thread. */
   waitsOnNone(): boolean {
-    return this.thread !== null && (this.resumed.has(this.thread) || this.fresh === this.thread) && this.questions().length === 0;
+    return this.thread !== null && this.resumed.has(this.thread) && this.questions().length === 0;
   }
 
   /** Sends `answers` to question `key` of the pane's own thread, once, while the server still waits on it. */
@@ -840,7 +845,8 @@ class Connection {
         if (!isObject(thread)) break;
         this.started(thread, true);
         if (this.thread !== null && thread["id"] === this.thread && this.settings === undefined) this.tellSettings(thread, "start");
-        if (this.thread !== null && thread["id"] === this.thread && runsTurn(thread["status"]) === false) {
+        // only while nothing else was heard of it: an announcement can come after the thread's own first turn started
+        if (this.thread !== null && thread["id"] === this.thread && runsTurn(thread["status"]) === false && this.runs === null && this.turnId === null) {
           this.fresh = this.thread;
           this.threadRuns(false);
         }
@@ -848,7 +854,12 @@ class Connection {
       }
       case "thread/status/changed": {
         const status = isObject(params["status"]) ? params["status"] : {};
-        if (threadId !== null && threadId === this.thread) this.threadRuns(runsTurn(status));
+        if (threadId !== null && threadId === this.thread) {
+          this.threadRuns(runsTurn(status));
+          // Codex tells a turn's turn/completed only to the thread's subscribers: of a thread Ovis does not follow (a
+          // first turn that ended before Ovis's resume took), this is the end of every turn waited for
+          if (this.runs === false && !this.resumed.has(threadId)) this.tellTurnEnds(true);
+        }
         if (threadId === null || status["type"] !== "active") break;
         if (threadId === this.fresh) this.fresh = null;
         if (this.ownTurn(threadId) && this.turn !== "running") this.turn = "running";
