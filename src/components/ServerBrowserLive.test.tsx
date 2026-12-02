@@ -6,6 +6,7 @@ import { SettingsProvider } from "../lib/settings.ts";
 import { MachineSessionsProvider } from "../lib/machineSessionContext.tsx";
 import type { MachineSessionRegistry } from "../lib/machineSession.ts";
 import { MAX_UPLOAD_BYTES, UPLOAD_CHUNK_BYTES } from "../../shared/browser-input.ts";
+import { LIMITS_V1 } from "../../shared/relay-mux.ts";
 import type { ServerMessage } from "../../shared/protocol.ts";
 import { ServerBrowserLive } from "./ServerBrowserLive.tsx";
 
@@ -171,6 +172,29 @@ test("takes the tab with Take control, sends a press at its place on the picture
   expect(pc.sent.at(-1)).toEqual({ give: "T1" });
 });
 
+test("pastes this device's text into the tab, and says so instead of sending a paste whose message is past what the relay carries", async () => {
+  const pc = pcSocket();
+  await renderControlled(pc);
+  await pc.tell({ type: "browser-control", tab: "T1", holder: "you" });
+  const keys = page.one<HTMLTextAreaElement>(".browser-panel-keys");
+  const paste = (text: string) => act(async () => {
+    keys.dispatchEvent(Object.defineProperty(new page.window.Event("paste", { bubbles: true, cancelable: true }), "clipboardData", { value: { getData: () => text } }) as unknown as Event);
+  });
+  const fits = "x".repeat(LIMITS_V1.max_ws_message_bytes - 100);
+  await paste(fits);
+  expect(pc.sent.at(-1)).toEqual({ kind: "insert", text: fits });
+  expect(page.container.querySelector('[role="alert"]')).toBeNull();
+  const sent = pc.sent.length;
+  // well under the limit as text, over it as the message: each quote mark is escaped
+  await paste('"'.repeat(LIMITS_V1.max_ws_message_bytes * 0.6));
+  expect(pc.sent.length).toBe(sent);
+  expect(page.container.querySelector('[role="alert"]')).not.toBeNull();
+  // the next paste that goes takes the notice away
+  await paste("short");
+  expect(pc.sent.at(-1)).toEqual({ kind: "insert", text: "short" });
+  expect(page.container.querySelector('[role="alert"]')).toBeNull();
+});
+
 test("lets go where the pointer left the picture, and scrolls the page for a finger that swipes while a tap still clicks", async () => {
   const pc = pcSocket();
   await renderControlled(pc);
@@ -250,6 +274,39 @@ test("moves the mouse over the page with no button down, a while apart, so a hov
     up("pointerdown");
   });
   expect(pc.sent.slice(left).map((input) => (input as { type: string }).type)).toEqual(["pressed"]);
+});
+
+test("gives the tab back when its view closes while Take control is still unanswered, so the agent does not wait for nobody", async () => {
+  const pc = pcSocket();
+  await renderControlled(pc);
+  await act(async () => { holderButton().click(); });
+  expect(pc.sent).toEqual([{ take: "T1" }]);
+  await page.render(createElement("div"));
+  expect(pc.sent).toEqual([{ take: "T1" }, { give: "T1" }]);
+});
+
+test("opens this device's picker once for a page's chooser: drawing the tab again or hiding the page for the picker opens no second one", async () => {
+  const pc = pcSocket();
+  const opened = spyOn(page.window.HTMLInputElement.prototype, "click");
+  const visibility = Object.getOwnPropertyDescriptor(page.window.document, "visibilityState");
+  try {
+    await renderControlled(pc);
+    await pc.tell({ type: "browser-control", tab: "T1", holder: "you" });
+    await pc.tell({ type: "browser-file-chooser", tab: "T1", ticket: "K", multiple: false });
+    expect(opened).toHaveBeenCalledTimes(1);
+    // a second open of the same input cuts off the picker on screen, whose files then reach nothing (Chrome on Android)
+    await sockets[0]!.tell(jpeg());
+    await sockets[0]!.tell(jpeg());
+    Object.defineProperty(page.window.document, "visibilityState", { configurable: true, get: () => "hidden" });
+    await act(async () => { page.window.document.dispatchEvent(new page.window.Event("visibilitychange")); });
+    expect(opened).toHaveBeenCalledTimes(1);
+    // a new chooser of the page opens the picker again
+    await pc.tell({ type: "browser-file-chooser", tab: "T1", ticket: "L", multiple: false });
+    expect(opened).toHaveBeenCalledTimes(2);
+  } finally {
+    opened.mockRestore();
+    if (visibility) Object.defineProperty(page.window.document, "visibilityState", visibility);
+  }
 });
 
 test("sends the files a page's chooser asks for in chunks under its ticket, and refuses more than 200 MB before sending any", async () => {
