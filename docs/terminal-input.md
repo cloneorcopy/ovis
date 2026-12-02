@@ -1,6 +1,6 @@
 # Terminal input
 
-libghostty draws the terminal and herdr owns the PTY. Keys, composition and the mouse go through
+libghostty runs the terminal (Ovis draws its rows, `src/lib/ghostty/`) and herdr owns the PTY. Keys, composition and the mouse go through
 `src/lib/terminalInput/`, adapted from xterm.js. Mobile input improvements live at that input
 boundary; the terminal screen is still rendered from the attach stream.
 

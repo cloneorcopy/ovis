@@ -475,8 +475,8 @@ pre-fill. The CSS blocks remain the color source; explicit repairs are recorded 
 
 The terminal (libghostty, `src/lib/ghostty/`) reads a JavaScript theme, not CSS, so
 `bun run generate:themes` copies these four tokens of every supported entry into
-`src/lib/themes.generated.ts`, and `terminalTheme()` hands them to the terminal (`settings.test.ts`
-checks the match).
+`src/lib/themes.generated.ts`, whose `terminal` colors the app hands to the terminal;
+`terminalTheme()` returns the same colors, and `settings.test.ts` checks the match.
 
 The amber dark and light values are generated in the Terminal rows of the table above.
 
@@ -485,9 +485,9 @@ The theme keys, which keep xterm's names, are `background` for `--term-bg`, `for
 
 Programs pick their own colors for one background, so the terminal keeps a cell's text at 4.5:1 or more
 against the cell's background (`minimumContrastRatio`, WCAG AA): a foreground below it moves toward
-black or white. Dim text needs half that ratio, and box-drawing, block and powerline glyphs keep the
+black or white. Dim text is mixed halfway toward its background, then held to the same ratio, and box-drawing, block and powerline glyphs keep the
 program's color so borders and bars still meet the background. Claude Code's default dark theme draws its question titles in `#ffffff`,
-which a light palette's terminal shows at 1.04 to 1.13:1.
+which would read at 1.04 to 1.13:1 on a light palette's terminal without that rule.
 
 ### Syntax highlighting
 
@@ -726,7 +726,7 @@ floor of `--fs-meta` holds at scale 1 and only grows with it.
   same Mac showed 17px rows in Chrome and 16.5px in the app. It is never a `local()` copy,
   which the app's canvas cannot measure either. A font typed in Settings still goes ahead of it. The
   terminal opens without it until it has loaded and the font effect then sets it, as for a typed
-  font: xterm measures a cell once, when the family is set. A new terminal's pane is attached only
+  font: the terminal measures a cell once, when the family is set. A new terminal's pane is attached only
   once that first font is set (within the font effect's 3 s wait), so its pty is sized for the
   face's grid, not for a fallback's and then again. Zed likewise draws its terminal in a
   face it ships (`.ZedMono`) rather than the system's.
@@ -752,15 +752,15 @@ floor of `--fs-meta` holds at scale 1 and only grows with it.
   with no row given up. Terminal.app and iTerm2 draw a fallback syllable at its own size and leave
   the gap beside it; this keeps its height and closes the gap.
 - A row is as tall as Hangul's ink and a gap of 0.35em below it, and never shorter than the
-  Latin font's line (xterm's `lineHeight`, from `terminalLineHeight` in
+  Latin font's line (the terminal's `lineHeight`, from `terminalLineHeight` in
   `lib/terminalLineHeight.ts`, set again after every change of the font's family or size).
   Hangul fills the height of its line where Latin's lowercase does not, and even at D2Coding's own
   height Korean lines read crowded in Menlo's 15px row (2.5px between them at 13px). The row is
   computed rather than a fixed factor because Latin lines differ: Menlo and Consolas give 15px at
   13px and get 16.5px rows on a 2x screen (16px on 1x), about a tenth of the rows; Noto Sans Mono
   CJK KR's 19px line (Linux) and JetBrains Mono's 17px already leave Hangul 5-6px and keep every
-  row, where a fixed 1.1 took a tenth of them for nothing. The row is counted in whole device pixels as xterm counts
-  it. Zed's terminal also draws taller rows than its font's line ("comfortable", 1.618, by
+  row, where a fixed 1.1 took a tenth of them for nothing. The row is counted in whole device pixels, as xterm
+  counts it (`src/lib/ghostty/cellMetrics.ts`). Zed's terminal also draws taller rows than its font's line ("comfortable", 1.618, by
   default), and Warp defaults to 1.2.
 - Except in Ovis for Mac's window: WebKit there draws a font the user installed, but its canvas,
   which the terminal's cell size and the glyph fit measure with, sees only the system's fonts. The terminal leaves
