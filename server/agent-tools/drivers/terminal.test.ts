@@ -23,7 +23,12 @@ class FakeCore implements FapCore {
   duringSend: () => void = () => {};
   constructor() { this.terminals.set("t1", this.make("t1", { [SPACE]: "w1", [TAB]: "tab1", "ovis.workspace": "Repo" })); }
   private make(address: string, labels: Record<string, string>): Terminal {
-    return { address, argv: [], cols: 120, created_ms: 0, cwd: "/", labels, reported: false, status: null, turn: 0, rows: 40, foreground: { argv: ["claude"], cwd: "/", name: "claude", pid: 7 } } as unknown as Terminal;
+    return { address, argv: [], cols: 120, created_ms: 0, cwd: "/", labels, pid: 7, reported: false, status: null, turn: 0, rows: 40, foreground: { argv: ["claude"], cwd: "/", name: "claude", pid: 7 } } as unknown as Terminal;
+  }
+  /** hc brought a kept terminal back after a loss: a shell under a new pid, its labels kept */
+  restart(address: string) {
+    const t = this.terminals.get(address)!;
+    this.terminals.set(address, { ...t, argv: ["/bin/bash"], pid: 8, reported: false, status: null, foreground: { argv: ["/bin/bash"], cwd: "/", name: "bash", pid: 8 } });
   }
   report(address: string, state: string | null, turn?: number, kind?: string) {
     const t = this.terminals.get(address)!;
@@ -114,6 +119,16 @@ describe("open", () => {
     expect(row.hooked).toBeTrue();
     expect(rebound).toEqual([[`fap-${row.id}`, row.terminal]]);
     expect(driver.ref(row)).toMatchObject({ drive: "terminal", tier: "B", real_tui: "attached", owner: "agent", place: { workspace_id: "w1", tab_id: "tab1" }, version: "2.1.330", agent_session_id: "s1" });
+  });
+  it("keeps the child's pane through a lost holder, and takes the shell hc brings back there for the child's end", async () => {
+    const row = await opened();
+    expect(core.runs[0]).toMatchObject({ keep: true });
+    expect(await driver.ready(row)).toBeTrue();
+    core.restart(row.terminal);
+    expect(await driver.ready(row)).toBeFalse();
+    expect(await driver.state(row)).toEqual({ state: "gone", turn: null });
+    expect(await driver.send(row, { task: "go on" })).toMatchObject({ error: { code: "unknown_session" } });
+    expect(core.sent).toEqual([]);
   });
   it("places a child in a new tab of the caller's own workspace, and nowhere else", async () => {
     const row = await open({ place: { workspace: "w1", name: "reviewer" } });
