@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { join, resolve } from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import { freeAgentName } from "./agent-name.ts";
-import { launchedAgents } from "./launched-agents.ts";
+import { launchedAgents, STARTUP_MS } from "./launched-agents.ts";
 import { isShellAgentKind, shellAgentExecutable, startShellAgent, type ShellAgentLocator } from "./shell-agent.ts";
 import { cmdLauncher } from "./approvals/cmd.ts";
 import { agentStart, HerdrError, paneGet, sessionSnapshot } from "./herdr/client.ts";
@@ -11,7 +11,7 @@ import { agentStartArgs } from "./claude-settings-file.ts";
 import type { ApprovalHub } from "./approvals/hub.ts";
 import type { CodexServers } from "./approvals/codex.ts";
 import { DSH_EFFORTS, launchArgsFault } from "../shared/launch-rules.ts";
-import { BROWSER_CDP_ENV, BUILT_IN_BROWSER_TOOL, browserToolArgs, browserToolChoices, browserToolConfig, isBrowserToolAgent, takesMcpArgs, withBrowserToolArgs, type BuiltInBrowserLaunch } from "../shared/browser-tools.ts";
+import { BROWSER_CDP_ENV, BROWSER_PANE_ID, BUILT_IN_BROWSER_TOOL, browserToolArgs, browserToolChoices, browserToolConfig, isBrowserToolAgent, takesMcpArgs, withBrowserToolArgs, type BuiltInBrowserLaunch } from "../shared/browser-tools.ts";
 import { hcMachine } from "./herdr-core/runtime.ts";
 import { capabilities } from "./runtime/capabilities.ts";
 import { userHome } from "./user-home.ts";
@@ -169,8 +169,6 @@ function doorUrl(host: BuiltInBrowserHost): string | null {
  */
 type BrowserGrant = BuiltInBrowserLaunch & { key: string; revoke: () => void; bind: (pane: string) => void };
 
-const BROWSER_PANE_ID = /^[A-Za-z0-9_-]{1,120}$/;
-
 function builtInLaunch(host: BuiltInBrowserHost, kind: string, paneId: string | null): BrowserGrant | null {
   // no endpoint where the app said it would be (the app not up): the agent starts without the tool, and no token is written
   const url = host.enabled() ? doorUrl(host) : null;
@@ -204,6 +202,8 @@ function builtInLaunch(host: BuiltInBrowserHost, kind: string, paneId: string | 
  */
 const builtInGrantedAt = new Map<string, number>();
 const builtInPending = new Set<string>();
+/** the keys whose agent a snapshot has shown in its pane: past its startup */
+const builtInSeen = new Set<string>();
 
 /** each token key with the pane that owns it now */
 function builtInOwners(tokensDir: string): { key: string; pane: string }[] {
@@ -227,6 +227,7 @@ function builtInOwners(tokensDir: string): { key: string; pane: string }[] {
 /** removes a launch's token, its owner and the agent config made for it */
 function dropBuiltInKey(host: BuiltInBrowserHost, key: string): void {
   builtInPending.delete(key);
+  builtInSeen.delete(key);
   builtInGrantedAt.delete(key);
   for (const name of [`${key}.token`, `${key}.pane`]) rmSync(join(host.tokensDir, name), { force: true });
   if (!browserTools) return;
@@ -247,16 +248,21 @@ export function forgetBuiltInBrowserToken(paneId: string): void {
 }
 
 /**
- * Takes back the tokens of panes not in a snapshot asked for at `askedAt` (one that ended while the server was not running
- * heard no end). A token issued or moved since the snapshot was asked for is newer than it, and kept.
+ * Takes back the tokens of panes not in a snapshot asked for at `askedAt` with an agent (`paneIds`; one that ended while the
+ * server was not running heard no end). A token issued or moved since the snapshot was asked for is newer than it, and
+ * kept; so is one issued within an agent's startup (STARTUP_MS) for a pane the snapshot still lists (`listed`) and no
+ * snapshot has shown with its agent yet: herdr on Windows answers agent.start before it sees the agent, and lists its
+ * pane without one for a moment.
  */
-export function keepBuiltInBrowserTokens(paneIds: ReadonlySet<string>, askedAt: number): void {
+export function keepBuiltInBrowserTokens(paneIds: ReadonlySet<string>, askedAt: number, listed: ReadonlySet<string> = new Set()): void {
   const host = browserTools?.builtIn;
   if (!host) return;
   const owners = builtInOwners(host.tokensDir);
   for (const { key, pane } of owners) {
+    if (paneIds.has(pane)) builtInSeen.add(key);
     const at = builtInGrantedAt.get(key);
-    if (!paneIds.has(pane) && !builtInPending.has(key) && (at === undefined || at < askedAt)) dropBuiltInKey(host, key);
+    const starting = at !== undefined && !builtInSeen.has(key) && listed.has(pane) && askedAt - at < STARTUP_MS;
+    if (!paneIds.has(pane) && !builtInPending.has(key) && !starting && (at === undefined || at < askedAt)) dropBuiltInKey(host, key);
   }
   // a token with no pane beside it is no launch's (the app answers none): it goes too
   const keys = new Set(owners.map(({ key }) => key));
@@ -271,7 +277,7 @@ export function keepBuiltInBrowserTokens(paneIds: ReadonlySet<string>, askedAt: 
 /** A pane moved (herdr gave it another id): its agent keeps its token, now owned by the new id. */
 export function moveBuiltInBrowserToken(from: string, to: string): void {
   const host = browserTools?.builtIn;
-  if (!host || !/^[A-Za-z0-9_-]{1,120}$/.test(to)) return;
+  if (!host || !BROWSER_PANE_ID.test(to)) return;
   for (const { key, pane } of builtInOwners(host.tokensDir)) {
     if (pane !== from) continue;
     builtInGrantedAt.set(key, Date.now());
@@ -288,7 +294,7 @@ export function builtInBrowserFor(kind: string, paneId: string | null): BrowserG
   const host = browserTools.builtIn;
   // the app's endpoint and the token are this PC's: an agent another machine of the core starts cannot reach them
   const launch = host !== null && hcMachine() === null ? builtInLaunch(host, kind, paneId) : null;
-  if (launch === null) console.warn(`browser tool: the built-in browser is not added to ${kind}: it is off, or this server does not run in the desktop app`);
+  if (launch === null) console.warn(`browser tool: the built-in browser is not added to ${kind}: it is off, or its endpoint is not open`);
   return launch;
 }
 
