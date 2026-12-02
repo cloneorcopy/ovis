@@ -1744,18 +1744,6 @@ const SUGGESTION_PARSERS: Readonly<Record<string, (ansi: string) => string | nul
 export async function handlePromptRequest(request: Request, url: URL, options: PromptRequestOptions = {}): Promise<Response | null> {
   if (url.pathname !== "/api/pane/prompt" && url.pathname !== "/api/pane/prompt/answer") return null;
   setRequestRoute(url.pathname);
-  let answerLog: { paneId: string; matched: boolean; record?: RecordOutcome } | null = null;
-  /** the answering listeners told of this answer, to be told its end */
-  const answering: ((delivered: boolean) => void)[] = [];
-  /** keys for this answer went to the pane: also where something after them failed */
-  let delivered = false;
-  /** the card it matched is one the agent waits on */
-  let waitedOn = false;
-  /** how the answer went to the agent, once delivered */
-  let way: AnswerWay = "screen";
-  let answerEnded: ((way: AnswerWay | null) => void) | undefined;
-  /** tells the answer's end once */
-  const endAnswer = (ended: AnswerWay | null): void => { const told = answerEnded; answerEnded = undefined; told?.(ended); };
   try {
     if (url.pathname === "/api/pane/prompt") {
       if (request.method !== "GET") return badRequest("method_not_allowed", "GET is required.");
@@ -1817,6 +1805,38 @@ export async function handlePromptRequest(request: Request, url: URL, options: P
     if (!body || typeof body !== "object") return badRequest("invalid_answer", "The answer body is required.");
     if (typeof body.pane_id !== "string" || !body.pane_id.trim()) return badRequest("missing_pane_id", "pane_id is required.");
     if (typeof body.prompt_id !== "string" || !body.prompt_id) return badRequest("invalid_answer", "prompt_id is required.");
+    return await answerPrompt(request, body, options);
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
+/** The composer pick supplies consent only for the model it names, not any other Claude confirmation. */
+export async function confirmClaudeModelSwitch(pick: { paneId: string; label: string; signal: AbortSignal }, options: PromptRequestOptions): Promise<boolean> {
+  const { paneId, label, signal } = pick;
+  if (signal.aborted) return false;
+  const shown = await currentPrompt(paneId, { ...options, signal });
+  if (signal.aborted || shown === null || parsedByPublicPrompt.get(shown.prompt)?.claudeModelSwitch !== label) return false;
+  // The card's occurrence id and cursor are verified again in the same pane queue as a card tap.
+  // Do not try the answer again even if the key went through but could not be acknowledged.
+  await answerPrompt(pick, { pane_id: paneId, prompt_id: shown.prompt.id, option_index: 0 }, options);
+  return true;
+}
+
+async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer, options: PromptRequestOptions): Promise<Response> {
+  let answerLog: { paneId: string; matched: boolean; record?: RecordOutcome } | null = null;
+  /** the answering listeners told of this answer, to be told its end */
+  const answering: ((delivered: boolean) => void)[] = [];
+  /** keys for this answer went to the pane: also where something after them failed */
+  let delivered = false;
+  /** the card it matched is one the agent waits on */
+  let waitedOn = false;
+  /** how the answer went to the agent, once delivered */
+  let way: AnswerWay = "screen";
+  let answerEnded: ((way: AnswerWay | null) => void) | undefined;
+  /** tells the answer's end once */
+  const endAnswer = (ended: AnswerWay | null): void => { const told = answerEnded; answerEnded = undefined; told?.(ended); };
+  try {
     answerEnded = options.onAnswering?.(body.pane_id);
     if (body.prompt_id.startsWith("fap-on.")) {
       // a start on another PC is the owner's to allow: not an open install's visitor, a Portal guest or a watching device

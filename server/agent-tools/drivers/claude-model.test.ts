@@ -86,6 +86,21 @@ it("types nothing for what Claude reports already: a value that stood before the
   expect(typed).toEqual(["/model claude-sonnet-5-5"]);
 });
 
+it("answers the confirmation for the picked model and waits for Claude to report the change", async () => {
+  const before = { model: "claude-haiku-5-5", effort: null };
+  let reported = before;
+  const { control } = recordedClaude({
+    reported: async () => reported,
+    confirm: async (label: string) => {
+      if (label !== "Sonnet 5.5") return false;
+      reported = { ...before, model: "claude-sonnet-5-5" };
+      return true;
+    },
+  });
+  await control.change({ model: "claude-sonnet-5-5" });
+  expect((await control.read())?.current.model).toBe("claude-sonnet-5-5");
+});
+
 it("types nothing without a read of what Claude runs before it, and waits out a later read that is not ready", async () => {
   const unread = recordedClaude({ reported: async () => { throw new Error("not ready"); } });
   expect(await unread.control.change({ model: "claude-sonnet-5-5" }).catch((error: unknown) => error))

@@ -117,6 +117,8 @@ export interface ClaudeModelSources {
   reported(): Promise<{ model: string | null; effort: string | null }>;
   /** types one line of Claude's own into the pane, or the refusal where it is not at rest at an empty prompt */
   type(text: string): Promise<Refusal | null>;
+  /** Whether the matching model confirmation was found and submitted through its prompt card. */
+  confirm?(label: string): Promise<boolean>;
   readonly confirmMs?: number;
 }
 
@@ -140,7 +142,8 @@ export function claudeModelControl(sources: ClaudeModelSources): ModelControl {
       return { via: "claude", models: [...offered.values()].map(({ choice }) => choice), efforts: levels.map((level) => ({ id: level, label: level })), current: now };
     },
     change: async (change: ModelChange): Promise<void> => {
-      if ("model" in change && !claudeChoices(await sources.offered() ?? []).has(change.model)) throw new ModelChangeFailed("Claude Code does not offer that model now");
+      const choice = "model" in change ? claudeChoices(await sources.offered() ?? []).get(change.model) : undefined;
+      if ("model" in change && choice === undefined) throw new ModelChangeFailed("Claude Code does not offer that model now");
       const asked = "model" in change ? change.model : change.effort;
       const says = (now: { model: string | null; effort: string | null } | null) => now !== null && ("model" in change ? now.model : now.effort) === asked;
       // a value read after the command can confirm it only against one read before it
@@ -150,9 +153,16 @@ export function claudeModelControl(sources: ClaudeModelSources): ModelControl {
       const refused = await sources.type("model" in change ? `/model ${change.model}` : `/effort ${change.effort}`);
       if (refused) throw new ModelChangeFailed(NOT_TYPED[refused.error.code] ?? refused.error.message);
       const deadline = Date.now() + (sources.confirmMs ?? CONFIRM_MS);
+      let attempted = false;
       for (;;) {
         if (says(await reported())) return;
-        if (Date.now() >= deadline) throw new ModelChangeFailed("Claude Code did not confirm the change; check its terminal");
+        if (!attempted && choice && await sources.confirm?.(choice.choice.label)) {
+          attempted = true;
+          continue; // delivery is not proof that Claude applied the change
+        }
+        if (Date.now() >= deadline) throw new ModelChangeFailed(attempted
+          ? "Claude Code asks you to confirm the model switch in its terminal"
+          : "Claude Code did not confirm the change; check its terminal");
         await Bun.sleep(POLL_MS);
       }
     },
