@@ -202,6 +202,8 @@ it("finds a running core's environment wrong only where forCore patches each ter
   // an agent's `hc server start`: its NO_COLOR and its short PATH
   expect(coreEnvFix({ PATH: "/usr/bin", NO_COLOR: "1", HOME: "/home/u", AGENT: "x" }, login)).toEqual({ PATH: "/home/u/.local/bin:/usr/bin", HOME: "/home/u", AGENT: "x" });
   expect(coreEnvFix({ PATH: "/home/u/.local/bin:/usr/bin:/opt/bin", HOME: "/home/u" }, login)).toBeNull();
+  // a PATH alone is no reason to restart: the login's can differ at every read (fnm), and forCore covers Ovis's panes
+  expect(coreEnvFix({ PATH: "/usr/bin", HOME: "/home/u" }, login)).toBeNull();
   // the login's own NO_COLOR is the person's choice
   expect(coreEnvFix({ PATH: "/home/u/.local/bin:/usr/bin", NO_COLOR: "1" }, { ...login, NO_COLOR: "1" })).toBeNull();
   // the login said nothing of PATH (the same as this server's): only the colour is the core's fault

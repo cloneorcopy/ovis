@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { HcError } from "../../herdr-core/connection.ts";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConversationTurn } from "../../../shared/protocol.ts";
@@ -123,10 +124,16 @@ describe("open", () => {
   it("keeps the child's pane through a lost holder, and takes the shell hc brings back there for the child's end", async () => {
     const row = await opened();
     expect(core.runs[0]).toMatchObject({ keep: true });
-    expect(await driver.ready(row)).toBeTrue();
+    const token = join(dir, "tokens", `${row.run}.token`);
+    expect([await driver.ready(row), existsSync(token)]).toEqual([true, true]);
+    // lost, before hc starts the shell: no program there
+    core.terminals.set(row.terminal, { ...core.terminals.get(row.terminal)!, pid: null });
+    expect(await driver.ready(row)).toBeFalse();
     core.restart(row.terminal);
     expect(await driver.ready(row)).toBeFalse();
     expect(await driver.state(row)).toEqual({ state: "gone", turn: null });
+    // the shell has the child's environment, its token file too: the child's run is over
+    expect(existsSync(token)).toBeFalse();
     expect(await driver.send(row, { task: "go on" })).toMatchObject({ error: { code: "unknown_session" } });
     expect(core.sent).toEqual([]);
   });
@@ -266,6 +273,13 @@ describe("send", () => {
     expect(row.turns).toEqual([]);
     core.sendAnswer = { turn: 0, status: "idle", started: null };
     expect(await driver.send(row, { task: "hi" })).toMatchObject({ receipt: { delivery: "typed" } });
+  });
+  it("types only while the child still says what the checks read, never into a shell that took its place", async () => {
+    const row = await opened();
+    // hc held the send for a person's draft, and the program there stopped saying idle (a shell keep started after a loss)
+    core.sendAnswer = new HcError("status_mismatch", "t2 is silent, not idle");
+    expect(await driver.send(row, { task: "hi" })).toMatchObject({ error: { code: "busy" } });
+    expect([core.sentIf, row.turns]).toEqual([["idle"], []]);
   });
 });
 

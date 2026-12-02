@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -17,7 +17,8 @@ export function hcConfigPath(env: Record<string, string | undefined>): string {
   return join(config, "herdr-core", "config.toml");
 }
 
-const KEY_LINE = /^\s*restore_screen\s*=/;
+/** the key bare or quoted (TOML allows `"restore_screen"` and `'restore_screen'` for the same key) */
+const KEY_LINE = /^\s*(?:restore_screen|"restore_screen"|'restore_screen')\s*=/;
 const TABLE_LINE = /^\s*\[/;
 
 /**
@@ -44,5 +45,8 @@ export function writeRestoreScreen(path: string, on: boolean): void {
   const next = withRestoreScreen(text, on);
   if (next === text) return;
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(path, next);
+  // hc reads the file at any moment: it sees the old one or the new one, never half of it
+  const partial = `${path}.ovis-${process.pid}`;
+  writeFileSync(partial, next);
+  renameSync(partial, path);
 }

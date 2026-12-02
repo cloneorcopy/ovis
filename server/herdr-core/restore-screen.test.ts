@@ -15,6 +15,9 @@ describe("withRestoreScreen", () => {
     expect(withRestoreScreen("notes = false\nrestore_screen = true # mine\n", false)).toBe("notes = false\nrestore_screen = false\n");
     expect(withRestoreScreen("[machine.vps]\nrestore_screen = true\n", true)).toBe("restore_screen = true\n[machine.vps]\nrestore_screen = true\n");
     expect(withRestoreScreen("restore_screen = true\n", true)).toBe("restore_screen = true\n");
+    // the same key quoted: written twice, hc would refuse the whole file
+    expect(withRestoreScreen("\"restore_screen\" = false\n", true)).toBe("restore_screen = true\n");
+    expect(withRestoreScreen("'restore_screen' = true\n", false)).toBe("restore_screen = false\n");
   });
 });
 

@@ -92,7 +92,7 @@ export async function coreEnvironment(hc: Pick<HcConnection, "call" | "hello">, 
   try {
     // a core that takes an environment on a restart keeps its holder, whose own environment is then not the one its
     // terminals get (live-verified, hc 0.1.23): the core is asked
-    if ((await hc.hello()).features.includes(RESTART_ENVIRONMENT)) return await coreExecEnv(hc);
+    if (platform !== "win32" && (await hc.hello()).features.includes(RESTART_ENVIRONMENT)) return await coreExecEnv(hc);
     const status = await hc.call("server.status", {});
     // only the current holder: one an update left draining has the old core's starter's environment
     const pid = status.holder?.pid ?? status.holders.find((holder) => holder.current)?.pid ?? (platform === "darwin" ? null : status.pid);
@@ -154,20 +154,20 @@ export function envAfterCommand(command: string, withEnv: string): Env | null {
 }
 
 /**
- * What a running core should be restarted with (`server.restart`'s `environment`), where its own environment gives every
- * terminal what forCore patches into Ovis's: a NO_COLOR the login does not set, or a PATH without the login's folders.
- * The rest of the core's environment stays. null: nothing to fix.
+ * What a running core should be restarted with (`server.restart`'s `environment`), where it hands every terminal a
+ * NO_COLOR the login does not set; its PATH then gets the login's folders first, as forCore gives Ovis's panes. A PATH
+ * alone restarts nothing: the login's can differ at every read (fnm's per-shell folders), and forCore covers Ovis's own
+ * panes. The rest of the core's environment stays. null: nothing to fix.
  */
 export function coreEnvFix(core: Env, login: Env): Env | null {
-  const patched = forCore(login, core);
+  if (!("NO_COLOR" in core) || "NO_COLOR" in login) return null;
   const fixed = { ...core };
-  const noColour = "NO_COLOR" in core && !("NO_COLOR" in login);
-  if (noColour) delete fixed["NO_COLOR"];
-  const path = patched["PATH"] !== undefined && patched["PATH"] !== core["PATH"];
-  if (path) fixed["PATH"] = patched["PATH"]!;
+  delete fixed["NO_COLOR"];
+  const path = forCore(login, core)["PATH"];
+  if (path !== undefined) fixed["PATH"] = path;
   // hc takes no environment without PATH; what names a place or a session (HC_*, PWD) is the next launcher's
   for (const name of Object.keys(fixed)) if (NOT_SETTINGS.test(name)) delete fixed[name];
-  return (noColour || path) && fixed["PATH"] ? fixed : null;
+  return fixed["PATH"] ? fixed : null;
 }
 
 /**

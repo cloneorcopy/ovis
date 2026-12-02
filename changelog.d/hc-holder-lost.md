@@ -10,6 +10,6 @@
   likely out of memory") instead of a "terminal ended" alert for each pane.
 
 ### Fixed
-- A herdr-core someone else started with a stray `NO_COLOR` or a short `PATH` (an agent's
-  `hc server start`) is restarted once with the login shell's PATH and colour when Ovis starts, where
-  herdr-core 0.1.20 or later allows it; its programs keep running.
+- A herdr-core someone else started with a stray `NO_COLOR` (an agent's `hc server start`) is restarted
+  once with colour on and the login shell's PATH when Ovis starts, where herdr-core 0.1.20 or later
+  allows it; its programs keep running.

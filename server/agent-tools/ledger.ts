@@ -149,7 +149,8 @@ export class Ledger {
     const found = new Set<string>();
     for (const terminal of terminals) {
       const run = terminal.labels["ovis.run"];
-      if (!run || terminal.state !== "live" || terminal.address.includes("/")) continue;
+      // a kept terminal a lost holder brought back as a shell keeps the keeper's labels, but no keeper runs there
+      if (!run || terminal.state !== "live" || terminal.address.includes("/") || !acp.runsKeeper(terminal)) continue;
       const child = acp.forPane(terminal.address);
       if (found.has(run) || !child || child.id !== terminal.labels["ovis.acp"]) throw new Error("Unreconciled agent keeper.");
       found.add(run);

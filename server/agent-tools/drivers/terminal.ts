@@ -8,6 +8,7 @@ import { childTier } from "../harnesses.ts";
 import { HOOK_GRACE_MS, sendingToSidebar, type SidebarObserver } from "../sidebar-turn.ts";
 import type { ConversationTurn } from "../../../shared/protocol.ts";
 import type { Terminal } from "../../herdr-core/hc-api.generated.ts";
+import { HcError } from "../../herdr-core/connection.ts";
 import { SPACE_LABEL, TAB_LABEL, WORKSPACE_NAME_LABEL } from "../../herdr-core/snapshot.ts";
 import { OWNER_LABEL, newLayoutId, newShellLabels } from "../../herdr-core/layout-ops.ts";
 import { WORKTREE_LABEL, factsOf, realPath, repositoryOf, worktreeLabel, type Repository } from "../../herdr-core/worktrees.ts";
@@ -184,10 +185,10 @@ interface InterruptCheck {
 }
 export interface Guard<C> { readonly id: string; readonly stage?: "before" | "after"; check(c: C): Refusal | Interrupted | null | Promise<Refusal | Interrupted | null> }
 /**
- * The child's program is gone from its terminal: it finished, or hc kept the terminal and started a shell in it under
- * another pid than the child's (a lost holder or a death by signal, `keep`): nothing there is the child any more.
+ * The child's program is gone from its terminal: it finished, or hc kept the terminal, lost the program (`pid: null` until
+ * it starts another) and started a shell there under another pid (a lost holder or a death by signal, `keep`).
  */
-const programGone = (t: Terminal, row: Pick<ToolChild, "pid">): boolean => t.finished_ms != null || (row.pid !== undefined && t.pid != null && t.pid !== row.pid);
+const programGone = (t: Terminal, row: Pick<ToolChild, "pid">): boolean => t.finished_ms != null || (row.pid !== undefined && t.pid !== undefined && t.pid !== row.pid);
 const waitsOnPerson = (t: Terminal | null, approvals: TerminalApprovals | null, row: ToolChild) => t?.status?.state === "blocked" || (approvals?.held(row.terminal).length ?? 0) > 0;
 /**
  * Every check a send passes before anything is typed (FAP design 3.4), in order; `before` the idempotency key is looked
@@ -526,6 +527,8 @@ export class TerminalDriver implements SessionDriver {
     const turn = row.turns.at(-1)?.n ?? null;
     const t = await this.options.core.get(row.terminal);
     if (!t || programGone(t, row)) {
+      // a kept terminal's new shell has the child's environment, its token file too: the child's run ends with its program
+      if (t && t.finished_ms == null) this.options.runs.revoke(row.run);
       const open = row.turns.at(-1);
       // the agent's program is gone: an open turn ends with it, which is a fact, not a reading
       if (open?.term && open.end === null && open.seq !== null) this.ended(row, open, "gone", "terminal", true);
@@ -595,11 +598,18 @@ export class TerminalDriver implements SessionDriver {
         : refuse("busy", "The child's own server did not take the task: its thread is not at rest or not the one Ovis knows.");
     }
     let sent;
-    try { sent = await this.options.core.send(row.terminal, task); }
+    // hc may hold the send for a person's draft: typed only if the program still says the word the checks read, which a
+    // shell hc started in its place (keep, after a lost holder) never does
+    const word = t?.status?.state;
+    try { sent = await this.options.core.send(row.terminal, task, word === "idle" || word === "done" ? word : undefined); }
     catch (error) {
       if (error instanceof Error && /is blocked/.test(error.message)) {
         row.turns = row.turns.filter(x => x !== turn); this.options.ledger.save();
         return refuse("waiting_human", "A person must answer the child first.");
+      }
+      if (error instanceof HcError && error.kind === "status_mismatch") {
+        row.turns = row.turns.filter(x => x !== turn); this.options.ledger.save();
+        return refuse("busy", "The child is not at its prompt.");
       }
       return refuse("unavailable", "Delivery could not be confirmed. Read before sending again.");
     }

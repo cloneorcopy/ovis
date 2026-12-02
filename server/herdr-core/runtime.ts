@@ -123,6 +123,14 @@ export function coreAcp(): AcpChildren | null {
 let terminalEnvironment: Record<string, string> = {};
 /** a running core's environment is fixed once per server (fixCoreEnvironment), never again after its restart */
 let coreEnvironmentFixed = false;
+let coreFix: Promise<void> = Promise.resolve();
+/**
+ * Settles once a running core's environment was fixed or found right: what reads the core's terminals at the start (ACP
+ * restore) waits for it, as the restart ends every connection to the core meanwhile.
+ */
+export function coreEnvironmentSettled(): Promise<void> {
+  return coreFix;
+}
 
 let connection: HcConnection | null = null;
 
@@ -200,7 +208,7 @@ export async function startRuntime(stateDir: string, find: (onRefused?: (bin: st
   // starts by itself: restarted once with the login's, its programs running on, where the login shell was read
   if (coreRuns && unix && hcMachine() === null && !coreEnvironmentFixed) {
     coreEnvironmentFixed = true;
-    void reading.then(async () => {
+    coreFix = reading.then(async () => {
       const login = answeredTerminalEnv(hcEnv() ?? process.env);
       if (login === null || connection !== hc) return;
       if (await fixCoreEnvironment(hc, login)) console.log("[herdr-core] restarted the running core with the login shell's PATH and colour; its programs kept running");

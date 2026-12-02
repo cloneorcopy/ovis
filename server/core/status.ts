@@ -75,8 +75,8 @@ const VERSION_RETRY_MS = 60 * 60_000;
  * 3 s, and its alert waits for push's short wait (10 s) after that anyway, so a faster read would only cost requests.
  */
 const CARD_READ_MS = 1000;
-/** one lost holder ends or restarts every terminal within moments: later reports this soon are the same loss */
-const HOLDER_LOST_QUIET_MS = 60_000;
+/** one lost holder reports every terminal it held in one burst: reports this soon after are the same loss, later ones another */
+const HOLDER_LOST_QUIET_MS = 5_000;
 const CARD_UNWATCHED_EVERY = 3;
 
 export function createStatusHub<Owner, Lease>({ options, devices, preferences, clients, present, pending, drainPending, holdPendingPane, paneMoved, usage, usageLogin }: {
