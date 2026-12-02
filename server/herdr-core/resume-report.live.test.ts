@@ -15,6 +15,8 @@ const bin = process.env["OVIS_TEST_HC_BIN"];
 const WAIT_MS = 10_000;
 const TEST_MS = 60_000;
 const MARK = "RESUMED-BY-OVIS";
+/** a program that waits, and none of Apple's own: macOS shows no other process the environment of those, the token in it included */
+const IDLE = `'${process.execPath}' -e 'setInterval(() => {}, 1 << 30)'`;
 
 type Event = { type: string; terminal?: string; data?: Record<string, unknown> };
 
@@ -67,7 +69,7 @@ describe.skipIf(!bin || pc === null)("resume reports against a real hc", () => {
   }, TEST_MS);
 
   it("brings a lost kept terminal back on the reported command, from 0.1.23 only", async () => {
-    const { address } = await hc.call("terminal.run", { argv: ["sh", "-c", "exec sleep 100000"], keep: true });
+    const { address } = await hc.call("terminal.run", { argv: ["sh", "-c", `exec ${IDLE}`], keep: true });
     await until("foreground", () => events.some((event) => event.terminal === address && event.type === "foreground"));
     const written: number[] = [];
     const processes: ResumeProcesses = { ...pc!, write: (tty, text) => {
@@ -78,7 +80,7 @@ describe.skipIf(!bin || pc === null)("resume reports against a real hc", () => {
     const reports = new ResumeReports({
       hc,
       processes,
-      resumeOf: async (terminal) => terminal.address === address ? { key: "live", argv: ["sh", "-c", `echo ${MARK}; exec sleep 100000`] } : null,
+      resumeOf: async (terminal) => terminal.address === address ? { key: "live", argv: ["sh", "-c", `echo ${MARK}; exec ${IDLE}`] } : null,
     });
     const before = await hc.call("terminal.get", { terminal: address });
     await reports.sweep();
@@ -94,7 +96,7 @@ describe.skipIf(!bin || pc === null)("resume reports against a real hc", () => {
     const restarted = () => events.findIndex((event) => event.terminal === address && event.type === "restarted");
     await until("restart", () => restarted() >= 0);
     await until("the resumed program", () => events.slice(restarted()).some((event) => event.terminal === address && event.type === "foreground"
-      && JSON.stringify(event.data?.["argv"]) === JSON.stringify(["sleep", "100000"])));
+      && (event.data?.["argv"] as string[] | undefined)?.[0] === process.execPath));
     expect((await hc.call("terminal.read", { terminal: address, lines: 50 })).text).toContain(MARK);
 
     // hc uses a report once: the program it brought back is reported again
