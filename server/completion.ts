@@ -1,8 +1,8 @@
 import { readFileSync, statSync } from "node:fs";
 
 import type { AgentStatus, SessionSnapshot } from "../shared/protocol.ts";
-import { herdrSocketPath } from "./herdr/client.ts";
 import { isNamedPipe, pipeIdentity } from "./herdr-core/pipe.ts";
+import { herdrIdentitySocket } from "./herdr-core/runtime.ts";
 import { writeStateDocument } from "./state-document.ts";
 
 /**
@@ -266,11 +266,11 @@ export class CompletionTracker {
 
 /**
  * The herdr server this one talks to, as its socket file: a herdr started anew has another.
- * herdr-core's adapter on Windows is a named pipe with no file to stat (a stat opens a connection
+ * herdr-core's core on Windows is a named pipe with no file to stat (a stat opens a connection
  * to it): pipeIdentity stands, as in finishes.ts.
  */
 function herdrSocketId(): string | null {
-  const path = herdrSocketPath();
+  const path = herdrIdentitySocket();
   if (isNamedPipe(path)) return pipeIdentity(path);
   try {
     const stat = statSync(path);

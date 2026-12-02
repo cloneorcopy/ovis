@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import type { AgentStatus, HerdrPane, SessionSnapshot } from "../shared/protocol.ts";
 import type { CompletionTracker } from "./completion.ts";
-import { herdrSocketPath } from "./herdr/client.ts";
 import { isNamedPipe, pipeIdentity } from "./herdr-core/pipe.ts";
+import { herdrIdentitySocket } from "./herdr-core/runtime.ts";
 
 /**
  * The same socket identity evidence as CompletionTracker; include creation time against inode
@@ -12,7 +12,7 @@ import { isNamedPipe, pipeIdentity } from "./herdr-core/pipe.ts";
  * no file behind it, and reading one connects to the adapter and waits for an answer it never
  * sends, blocking the server: pipeIdentity stands instead.
  */
-export function finishHerdrIdentity(path = herdrSocketPath(), platform = process.platform): string | null {
+export function finishHerdrIdentity(path = herdrIdentitySocket(), platform = process.platform): string | null {
   try {
     if (platform === "win32" && isNamedPipe(path)) return pipeIdentity(path);
     if (platform === "win32") return readFileSync(path, "utf8").trim() || null;

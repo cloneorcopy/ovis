@@ -10,6 +10,7 @@ import { coreStartEnv, terminalEnvFor, userTerminalEnv } from "./terminal-env.ts
 import { existsSync } from "node:fs";
 import { createConnection } from "node:net";
 import { coreSocket } from "./core-socket.ts";
+import { herdrSocketPath } from "../herdr/client.ts";
 import { BUNDLED_PROBE_TIMEOUT_MS, findHc, type FoundHc } from "./discovery.ts";
 import { adapterAddress } from "./pipe.ts";
 import { opencodeDatabasePath, opencodeSessionsTitled } from "../opencode.ts";
@@ -93,6 +94,16 @@ export function hcEnv(): Record<string, string | undefined> | undefined {
 
 export function coreSocketPath(): string {
   return coreSocket({ env: hcEnv() ?? process.env }).path;
+}
+
+/**
+ * The socket whose file tells one herdr from the next, for what is kept per herdr (drafts, lens, finishes): under
+ * herdr-core the core's own, as the adapter HERDR_SOCKET names is made anew by every server start while the core and
+ * its terminals live on. Another machine's terminals keep the adapter's: the core whose socket is here is not theirs.
+ */
+export function herdrIdentitySocket(): string {
+  const herdr = herdrSocketPath();
+  return herdr === adapterSocket && hcMachine() === null ? coreSocketPath() : herdr;
 }
 
 /**

@@ -6,6 +6,7 @@ import { findHc } from "./discovery.ts";
 import { coreConnection, HC_MOVED, hcBin, hcRecovery, NoAltRuntimeError, startRuntime } from "./runtime.ts";
 import { capabilities, HERDR, HERDR_CORE } from "../runtime/capabilities.ts";
 import { socketAddress } from "../herdr/client.ts";
+import { finishHerdrIdentity } from "../finishes.ts";
 
 /** an hc stand-in found, so no test looks at the developer's own PATH, shell or hc */
 const standIn = async () => ({ bin: "/nonexistent/hc", version: "0.1.17" });
@@ -260,6 +261,33 @@ it.skipIf(platform === "win32")("waits for the login shell when the core's socke
     expect(readFileSync(out, "utf8").split("\n")).toContain("GH_TOKEN=from-profile");
   } finally {
     adapter.stop();
+  }
+});
+
+it.skipIf(platform === "win32")("names the same herdr after a server restart on the same core, and another once the core is new", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ovis-hc-identity-"));
+  const previousHcSocket = process.env["HC_SOCKET"];
+  cleanup = () => {
+    if (previousHcSocket === undefined) delete process.env["HC_SOCKET"]; else process.env["HC_SOCKET"] = previousHcSocket;
+    rmSync(dir, { recursive: true, force: true });
+  };
+  process.env["OVIS_RUNTIME"] = "herdr-core";
+  process.env["HC_SOCKET"] = join(dir, "hc.sock");
+  writeFileSync(join(dir, "hc.sock"), "");
+  const first = await startRuntime(join(dir, "state"), standIn, noLogin);
+  if (!first) throw new Error("runtime did not start");
+  const before = finishHerdrIdentity();
+  first.stop();
+  const again = await startRuntime(join(dir, "state"), standIn, noLogin);
+  if (!again) throw new Error("runtime did not start again");
+  try {
+    expect(before).not.toBeNull();
+    expect(finishHerdrIdentity()).toBe(before);
+    rmSync(join(dir, "hc.sock"));
+    writeFileSync(join(dir, "hc.sock"), "");
+    expect(finishHerdrIdentity()).not.toBe(before);
+  } finally {
+    again.stop();
   }
 });
 
