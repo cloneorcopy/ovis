@@ -301,6 +301,45 @@ export function builtInBrowserForStart(kind: string, paneId: string | null, plat
   return null;
 }
 
+/**
+ * Why the browser calls (agent-tools/browser-calls.ts) are not offered to an agent of `kind`: the Built-in browser is off,
+ * the person chose None as that agent's browser tool, or the browser's endpoint is not open on this PC (no desktop app
+ * and no browser of the server's own, a server on another machine of the core); null when they are.
+ */
+export function browserCallsRefusal(kind: string): "off" | "not_chosen" | "unreachable" | null {
+  const host = browserTools?.builtIn;
+  if (!browserTools || !host || hcMachine() !== null) return "unreachable";
+  if (!host.enabled()) return "off";
+  if (isBrowserToolAgent(kind) && browserToolChoices(browserTools.read())[kind] === "none") return "not_chosen";
+  return doorUrl(host) === null ? "unreachable" : null;
+}
+
+/**
+ * The grant the browser calls drive `paneId`'s tabs with: the one its agent already holds (so the calls and a browser
+ * tool of its own drive the same tabs), else one issued now, named for `kind`, which follows the pane as a launch's does.
+ */
+export function browserGrantForPane(kind: string, paneId: string): { key: string; url: string; token: string } | "off" | "not_chosen" | "unreachable" {
+  const refusal = browserCallsRefusal(kind);
+  if (refusal !== null) return refusal;
+  const host = browserTools!.builtIn!, url = doorUrl(host);
+  if (url === null || !BROWSER_PANE_ID.test(paneId)) return "unreachable";
+  const tokenOf = (key: string): string | null => {
+    try {
+      const token = readFileSync(join(host.tokensDir, `${key}.token`), "utf8").trim();
+      return /^[A-Za-z0-9_-]{32,256}$/.test(token) ? token : null;
+    } catch {
+      return null;
+    }
+  };
+  for (const { key, pane } of builtInOwners(host.tokensDir)) {
+    const token = pane === paneId ? tokenOf(key) : null;
+    if (token !== null) return { key, url, token };
+  }
+  const issued = builtInLaunch(host, kind, paneId);
+  const token = issued === null ? null : tokenOf(issued.key);
+  return issued === null || token === null ? "unreachable" : { key: issued.key, url, token };
+}
+
 /** a launch's token taken back, with what was made for it */
 export function dropBuiltInBrowserLaunch(key: string): void {
   const host = browserTools?.builtIn;
