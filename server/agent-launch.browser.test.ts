@@ -157,9 +157,14 @@ describe("the built-in browser as an agent's browser tool", () => {
     expect(existsSync(starting)).toBe(false);
     // one whose agent a snapshot has shown, and the next no longer: it left, startup or not
     const left = tokenOf(give("claude", [], "w9:p1")!);
-    keepBuiltInBrowserTokens(new Set(["w9:p1"]), 2_000, new Set(["w9:p1"]));
+    keepBuiltInBrowserTokens(new Set(["w9:p1"]), 2_000, new Set(["w9:p1"]), new Set(["w9:p1"]));
     keepBuiltInBrowserTokens(new Set(), 3_000, new Set(["w9:p1"]));
     expect(existsSync(left)).toBe(false);
+    // a snapshot asked before the grant showed an earlier agent there, which proves nothing of this one
+    const fresh = tokenOf(give("claude", [], "w10:p1")!);
+    keepBuiltInBrowserTokens(new Set(["w10:p1"]), 500, new Set(["w10:p1"]), new Set(["w10:p1"]));
+    keepBuiltInBrowserTokens(new Set(), 3_000, new Set(["w10:p1"]));
+    expect(existsSync(fresh)).toBe(true);
   });
 
   it("takes back, after a restart, the tokens of panes that ended meanwhile", () => {

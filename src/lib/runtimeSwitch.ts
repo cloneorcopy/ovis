@@ -30,10 +30,13 @@ export function followRestart(options: FollowRestartOptions): void {
     const remaining = deadline - now();
     // A zero-timeout probe at the deadline would report an outage even if every real probe answered.
     if (remaining <= 0) { options.onTimeout(reachable); return; }
-    const bound = Math.min(options.askMs ?? RESTART_ASK_MS, remaining);
-    const boot = await Promise.race([options.boot().catch(() => null), limit(bound)]);
+    const askMs = options.askMs ?? RESTART_ASK_MS;
+    const bound = Math.min(askMs, remaining);
+    const answer = await Promise.race([options.boot().then((boot) => ({ boot }), () => ({ boot: null })), limit(bound)]);
+    const boot = answer?.boot ?? null;
     if (boot !== null && boot.id !== null && boot.id !== options.from && boot.accepted) { options.onBack(); return; }
-    reachable = boot !== null;
+    // an ask the deadline cut short of its own time tells nothing: the last whole one stands
+    if (answer !== null || bound === askMs) reachable = boot !== null;
     const left = deadline - now();
     if (left <= 0) { options.onTimeout(reachable); return; }
     schedule(() => void ask(), Math.min(options.pollMs ?? RESTART_POLL_MS, left));

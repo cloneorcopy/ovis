@@ -52,6 +52,14 @@ it("gives up once the deadline passes with no other server, and asks no more", a
   expect(outcome.asked).toBe(5);
 });
 
+it("keeps what the last whole ask saw when the deadline cuts the final one short", async () => {
+  // the old server answers every ask; the last starts 1 s before the deadline and has not answered when it comes
+  const { options, tick } = manual([up("old"), up("old"), up("old"), up("old"), "never"]);
+  awaitRestart("herdr-core", { ...options, from: "old", askMs: 2000, onBack: () => {} });
+  while (await tick());
+  expect(restartState()).toEqual({ to: "herdr-core", phase: "not-confirmed" });
+});
+
 it("bounds an ask that never settles, so the deadline still comes", async () => {
   const { options, outcome, tick } = manual(["never"]);
   followRestart({ ...options, from: "old", askMs: 2000 });

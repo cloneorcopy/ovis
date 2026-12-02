@@ -251,16 +251,16 @@ export function forgetBuiltInBrowserToken(paneId: string): void {
  * Takes back the tokens of panes not in a snapshot asked for at `askedAt` with an agent (`paneIds`; one that ended while the
  * server was not running heard no end). A token issued or moved since the snapshot was asked for is newer than it, and
  * kept; so is one issued within an agent's startup (STARTUP_MS) for a pane the snapshot still lists (`listed`) and no
- * snapshot has shown with its agent yet: herdr on Windows answers agent.start before it sees the agent, and lists its
- * pane without one for a moment.
+ * snapshot asked after the grant has shown with an agent (`withAgent`): herdr on Windows answers agent.start before it
+ * sees the agent, and lists its pane without one for a moment.
  */
-export function keepBuiltInBrowserTokens(paneIds: ReadonlySet<string>, askedAt: number, listed: ReadonlySet<string> = new Set()): void {
+export function keepBuiltInBrowserTokens(paneIds: ReadonlySet<string>, askedAt: number, listed: ReadonlySet<string> = new Set(), withAgent: ReadonlySet<string> = new Set()): void {
   const host = browserTools?.builtIn;
   if (!host) return;
   const owners = builtInOwners(host.tokensDir);
   for (const { key, pane } of owners) {
-    if (paneIds.has(pane)) builtInSeen.add(key);
     const at = builtInGrantedAt.get(key);
+    if (withAgent.has(pane) && at !== undefined && askedAt > at) builtInSeen.add(key);
     const starting = at !== undefined && !builtInSeen.has(key) && listed.has(pane) && askedAt - at < STARTUP_MS;
     if (!paneIds.has(pane) && !builtInPending.has(key) && !starting && (at === undefined || at < askedAt)) dropBuiltInKey(host, key);
   }

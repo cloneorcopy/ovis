@@ -3645,7 +3645,8 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
   if (process.platform === "win32" && !attached) {
     const held = await windowsHeldFile({ sessions: join(home, "sessions"), depth: 4 }, codexProcesses.map(({ pid }) => pid), askedAt, paneId);
     const path = held === null ? null : codexRolloutPath(held.name, home);
-    if (held !== null && path !== null) {
+    // and the pane still runs the Codex that holds it: another may have come to the front while the first held on
+    if (held !== null && path !== null && (await codexProcessesOf(paneId)).key === processes) {
       proofs?.set(path, held.id);
       return { path, how: "held" };
     }

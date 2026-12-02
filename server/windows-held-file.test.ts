@@ -42,6 +42,22 @@ describe("Windows omp ownership", () => {
       return state === "closed" ? [] : [owner, foreign];
     })).toBeNull();
   });
+  it.each(["closed", "shared"])("refuses a transcript found on a cold scan whose handle becomes %s during the rest query", async (state) => {
+    const mine = transcript("mine");
+    // older than the newest 32 the first pass asks about: the rest is only queried after the positive answer
+    utimesSync(mine, 3, 3);
+    for (let i = 0; i < 32; i++) utimesSync(transcript(`filler-${i}`), 2, 2);
+    const later = transcript("later");
+    utimesSync(later, 1, 1);
+    const foreign = { pid: process.pid + 3, started: 3n };
+    let changed = false;
+    expect(await bound(paths => {
+      if (paths.includes(later)) changed = true;
+      if (!paths.includes(mine)) return [];
+      if (!changed) return [owner];
+      return state === "closed" ? [] : [owner, foreign];
+    })).toBeNull();
+  });
   it("scans for the resumed transcript when the cached file query fails", async () => {
     const mine = transcript("mine");
     utimesSync(mine, 1, 1);

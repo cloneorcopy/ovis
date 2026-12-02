@@ -143,8 +143,9 @@ export async function windowsHeldFile(layout: HeldLayout, pids: readonly number[
     for (let at = 0; at < others.length; at += 1024) {
       if (owners(others.slice(at, at + 1024))?.length !== 0) return null;
     }
-    // The warm probe preceded exclusion; the file may no longer have its exclusive holder.
-    if (proof === hint && others.length > 0 && !sameHolders(users, owners([name], true))) return null;
+    // The positive probe, warm or cold, preceded exclusion; the file may no longer have its exclusive holder (a /new or
+    // a resume let go of it meanwhile).
+    if (!sameHolders(users, owners([name], true))) return null;
     if (fileId(name) !== id) return null;
     if (key !== undefined && proofHints.get(key) === slot) slot.proof = proof;
     return { name, id, pids: users.map(user => user.pid) };
