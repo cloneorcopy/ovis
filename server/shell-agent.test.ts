@@ -528,7 +528,7 @@ it("service miss resolves the same executable for offer and start", async () => 
   } finally {
     rpc.mockRestore();
   }
-  expect(sent).toEqual([`${shellCommandLine("posix", f.gjc, ["it's"])}\n`]);
+  expect(sent).toEqual([`${shellCommandLine("posix", f.gjc, ["it's"])}\r`]);
   expect(runs()).toBe(1);
 });
 
@@ -558,7 +558,7 @@ it("types Command Code only if herdr's own idle shell is still in front after ex
 
     front = { pid: 7, argv: ["/bin/bash", "--noprofile", "--norc"] };
     expect(await startShellAgent("cmd", "w1-1", ["a b"], { locator })).toBe(4242);
-    expect(typed).toEqual([`${shellCommandLine("posix", executable, ["a b"])}\n`]);
+    expect(typed).toEqual([`${shellCommandLine("posix", executable, ["a b"])}\r`]);
   } finally {
     rpc.mockRestore();
     await locator.stop();
