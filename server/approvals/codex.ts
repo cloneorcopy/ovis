@@ -337,6 +337,11 @@ class Connection {
   private readonly subscribed = new Set<string>();
   /** Threads the server answered Ovis's subscription for: it sent any question of theirs still waiting by then. */
   private readonly resumed = new Set<string>();
+  /**
+   * The pane's own thread while it is as Codex announced it: started idle, no turn run since. 0.171.0 refuses a resume
+   * before its first turn, so this is how Ovis knows no question of it waits and its first turn may start.
+   */
+  private fresh: string | null = null;
   /** Threads that are not the pane's own: subagents, and the ephemeral ones Codex runs aside (it titles a thread in one). */
   private readonly subagents = new Set<string>();
   private readonly changes = new Map<string, FileChange[]>();
@@ -563,6 +568,7 @@ class Connection {
     // thread ran none then): a thread's turns come one after another, so this one is over
     if (this.completed.includes(turn["id"]) || (this.runningTurn !== null && this.runningTurn !== turn["id"])) return { turn: "started", over: Promise.resolve(true) };
     // the turn runs from now on, though its turn/started may come later: a second send waits for it
+    this.fresh = null;
     this.runs = true;
     this.runningTurn = turn["id"];
     return { turn: "started", over: this.turnEnd(turn["id"]) };
@@ -791,7 +797,7 @@ class Connection {
 
   /** Whether the server is known to wait on no question of the pane's own thread. */
   waitsOnNone(): boolean {
-    return this.thread !== null && this.resumed.has(this.thread) && this.questions().length === 0;
+    return this.thread !== null && (this.resumed.has(this.thread) || this.fresh === this.thread) && this.questions().length === 0;
   }
 
   /** Sends `answers` to question `key` of the pane's own thread, once, while the server still waits on it. */
@@ -834,12 +840,17 @@ class Connection {
         if (!isObject(thread)) break;
         this.started(thread, true);
         if (this.thread !== null && thread["id"] === this.thread && this.settings === undefined) this.tellSettings(thread, "start");
+        if (this.thread !== null && thread["id"] === this.thread && runsTurn(thread["status"]) === false) {
+          this.fresh = this.thread;
+          this.threadRuns(false);
+        }
         break;
       }
       case "thread/status/changed": {
         const status = isObject(params["status"]) ? params["status"] : {};
         if (threadId !== null && threadId === this.thread) this.threadRuns(runsTurn(status));
         if (threadId === null || status["type"] !== "active") break;
+        if (threadId === this.fresh) this.fresh = null;
         if (this.ownTurn(threadId) && this.turn !== "running") this.turn = "running";
         void this.subscribe(threadId);
         break;
@@ -850,6 +861,7 @@ class Connection {
         if (threadId !== null && typeof turn["rootTurnId"] === "string" && turn["rootTurnId"] !== turn["id"]) this.subagents.add(threadId);
         if (threadId === null || this.subagents.has(threadId)) break;
         this.own(threadId, true);
+        if (threadId === this.fresh) this.fresh = null;
         const before = this.turnId;
         this.turn = "running";
         this.runs = true;

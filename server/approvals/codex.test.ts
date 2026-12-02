@@ -860,6 +860,19 @@ describe("Ovis on the pane's Codex server", () => {
       expect(await sent).toMatchObject({ turn: "started" });
     });
 
+    it("starts the first turn of a thread Codex just started idle, which refuses a resume before that turn", async () => {
+      // a FAP child's Codex: its TUI starts the thread as Ovis connects, and 0.171.0 tells it idle with no turn yet
+      const { codex } = launched("0.171.0", [THREAD]);
+      codex.refuseResume(THREAD);
+      await codex.next((message) => message["method"] === "thread/loaded/list");
+      codex.send({ method: "thread/started", params: { thread: { id: THREAD, parentThreadId: null, ephemeral: false, status: { type: "idle" }, turns: [] } } });
+      await read(codex);
+      const sent = send();
+      const start = await request(codex, "turn/start");
+      codex.send({ id: start["id"], result: TURN.response });
+      expect(await sent).toMatchObject({ turn: "started" });
+    });
+
     it.each(["another thread is loaded", "the sender may no longer write"])("sends nothing when %s", async (scenario) => {
       const codex = await atRest(scenario === "another thread is loaded" ? [THREAD, "other"] : [THREAD]);
       const sent = send(() => scenario !== "the sender may no longer write");
