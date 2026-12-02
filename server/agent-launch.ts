@@ -293,14 +293,13 @@ export function builtInBrowserFor(kind: string, paneId: string | null): BrowserG
 }
 
 /**
- * The built-in browser for an agent started through `agentStart`: none on Windows, where that start cannot carry the
- * endpoint (herdr-core's adapter gives it through `/usr/bin/env`, and refuses it there), so the agent starts without it
- * rather than not at all, as it does without the agent tools (agent-tools/launch.ts).
+ * The built-in browser's endpoint and token file for an agent started through `agentStart`, typed into its environment
+ * as well: not on Windows, where the start cannot carry an environment (herdr-core's adapter types it through
+ * `/usr/bin/env`, and refuses it there). The agent's browser tool needs none of it: its MCP server's command line names
+ * both (shared/browser-tools.ts browserToolCommand).
  */
-export function builtInBrowserForStart(kind: string, paneId: string | null, platform: string): BrowserGrant | null {
-  if (platform !== "win32") return builtInBrowserFor(kind, paneId);
-  if (browserTools !== null && isBrowserToolAgent(kind) && browserToolChoices(browserTools.read())[kind] === BUILT_IN_BROWSER_TOOL) console.warn(`browser tool: the built-in browser is not added to ${kind}: an agent Ovis starts on Windows cannot be given it yet`);
-  return null;
+export function browserDoorFor(grant: BrowserGrant | null | undefined, platform: string): { browserDoor?: { url: string; tokenFile: string } } {
+  return grant && platform !== "win32" ? { browserDoor: { url: grant.url, tokenFile: grant.tokenFile } } : {};
 }
 
 /** a launch's token taken back, with what was made for it */
@@ -417,7 +416,7 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
       const platform = options.platform ?? process.platform;
       await waitForBrowserDoor(kind, paneId);
       const issue = () => {
-        const grant = builtInBrowserForStart(kind, paneId, platform);
+        const grant = builtInBrowserFor(kind, paneId);
         if (grant !== null) {
           browserLaunch.grant = grant;
           builtInPending.add(grant.key);
@@ -447,7 +446,7 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
             ...(executable === undefined ? {} : { program: executable }),
             ...(aliased === null ? {} : { agentProgram: aliased }),
             ...(tool ? { toolDoor: { socket: tool.socket, tokenFile: tool.tokenFile } } : {}),
-            ...(browserLaunch.grant ? { browserDoor: { url: browserLaunch.grant.url, tokenFile: browserLaunch.grant.tokenFile } } : {}),
+            ...browserDoorFor(browserLaunch.grant, platform),
             timeoutMs: 60_000,
           });
           await tool?.confirmed();

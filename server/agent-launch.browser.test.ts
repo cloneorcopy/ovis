@@ -251,8 +251,8 @@ describe("the built-in browser as an agent's browser tool", () => {
     expect(existsSync(meanwhile)).toBe(true);
   });
 
-  it("starts an agent on Windows without the built-in browser, which its start cannot carry there, instead of not at all", async () => {
-    const { tokensDir } = host(true);
+  it("gives an agent started on Windows the built-in browser by its MCP config alone, its start carrying no environment there", async () => {
+    host(true);
     let given: Parameters<typeof herdr.agentStart>[0] | undefined;
     const start = spyOn(herdr, "agentStart").mockImplementation(async (options) => { given = options; return {}; });
     try {
@@ -261,7 +261,8 @@ describe("the built-in browser as an agent's browser tool", () => {
       start.mockRestore();
     }
     expect(given?.browserDoor).toBeUndefined();
-    expect(existsSync(tokensDir) ? readdirSync(tokensDir) : []).toEqual([]);
+    const tokenFile = tokenOf(given!.args!);
+    expect(ownerOf(tokenFile)).toBe("p7");
   });
 
   it("hands an agent Ovis types the start of the endpoint and its token file, never the token", async () => {
