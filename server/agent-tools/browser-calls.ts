@@ -12,7 +12,7 @@ import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs
 import { join } from "node:path";
 import { untrusted } from "./turns.ts";
 import { fail, type Failure } from "./fap-errors.ts";
-import { CdpClient, CdpClosed, CdpTimeout, type CdpEvent } from "./cdp-client.ts";
+import { CdpClient, CdpClosed, CdpRefused, CdpTimeout, type CdpEvent } from "./cdp-client.ts";
 
 type Json = Record<string, unknown>;
 
@@ -324,7 +324,8 @@ export class BrowserCalls {
   }
 
   private failed(key: string, error: unknown): Failure {
-    if (error instanceof CdpClosed) {
+    // the endpoint answers a token taken back before it closes the connection (shared/browser-cdp-door.ts)
+    if (error instanceof CdpClosed || (error instanceof CdpRefused && /taken back/i.test(error.message))) {
       const driver = this.drivers.get(key);
       if (driver) this.drop(key, driver);
       this.kept.delete(key);
