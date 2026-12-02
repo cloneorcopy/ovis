@@ -22,6 +22,7 @@ describe("launchPlan", () => {
     const updates = updateStateDir(root, 7400, state);
     expect(plan.state_dir).toBe(updates);
     expect(plan.lock).toBe(join(updates, "launcher.lock"));
+    expect(plan.runtime_file).toBe(join(state, runtimeFile(7400)));
     expect(plan.probe).toBe("127.0.0.1:7400");
     expect(plan.herdr).toBe(join(scratch, "herdr.sock"));
     expect(plan.argv).toEqual([process.execPath, "server/index.ts"]);

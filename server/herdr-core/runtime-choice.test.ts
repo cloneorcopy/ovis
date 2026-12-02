@@ -187,7 +187,7 @@ it("switches only to a runtime the PC has, saves it with the one it replaces, an
   touch(join(home, ".config", "herdr", "config.toml"));
   const restarts: string[] = [];
   let coreFacts: HerdrCoreFacts | undefined = { version: null, session: "test", running: false };
-  const service = runtimeService({ stateDir: state, port: 7, serving: "herdr", source: "detected", env, core: () => coreFacts, restart: (id) => { restarts.push(id); }, platform: "linux", managed: true, systemAppDirs: [] });
+  const service = runtimeService({ stateDir: state, port: 7, serving: "herdr", source: "detected", env, core: () => coreFacts, restart: (id) => { restarts.push(id); return true; }, platform: "linux", managed: true, systemAppDirs: [] });
   expect(service.facts()).toMatchObject({ serving: "herdr", switch_to: null, locked: null, tui: { installed: true, running: false } });
   expect(service.request("herdr-core")).toMatchObject({ ok: false, status: 409, code: "runtime_unavailable" });
   expect(service.request("tmux")).toMatchObject({ ok: false, status: 400 });
@@ -217,12 +217,25 @@ it("refuses a switch, and saves nothing, where something else decides the runtim
   expect(readSavedRuntime(state, 7)).toBeNull();
 });
 
+it("does not accept a switch the launcher could not be asked to restart for", () => {
+  const { env, state } = scratch();
+  const prior = { runtime: "herdr", previous: "herdr-core", id: "earlier" } as const;
+  saveRuntime(state, 7, prior);
+  const service = runtimeService({ stateDir: state, port: 7, serving: "herdr", source: "saved", env,
+    core: () => ({ version: "0.1.17", session: "test", running: true }), restart: () => false,
+    platform: "linux", managed: true, systemAppDirs: [],
+  });
+  expect(service.request("herdr-core")).toMatchObject({ ok: false, status: 409, code: "runtime_locked" });
+  expect(readSavedRuntime(state, 7)).toEqual(prior);
+  expect(service.switching?.()).toBe(false);
+});
+
 it("saves no switch over a start the launcher has not taken yet, which it may still roll back", () => {
   const { home, state, env, touch } = scratch();
   touch(join(home, ".config", "herdr", "config.toml"));
   let accepted = false;
   const restarts: string[] = [];
-  const service = runtimeService({ stateDir: state, port: 7, serving: "herdr", source: "detected", env, core: () => ({ version: "0.1.17", session: "test", running: true }), restart: (id) => { restarts.push(id); }, platform: "linux", managed: true, systemAppDirs: [], accepted: () => accepted });
+  const service = runtimeService({ stateDir: state, port: 7, serving: "herdr", source: "detected", env, core: () => ({ version: "0.1.17", session: "test", running: true }), restart: (id) => { restarts.push(id); return true; }, platform: "linux", managed: true, systemAppDirs: [], accepted: () => accepted });
   expect(service.request("herdr-core")).toMatchObject({ ok: false, status: 409, code: "runtime_switching" });
   expect(readSavedRuntime(state, 7)).toBeNull();
   expect(restarts).toEqual([]);

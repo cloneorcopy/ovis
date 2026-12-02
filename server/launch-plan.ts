@@ -12,7 +12,7 @@ import { mkdirSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DEFAULT_PORT } from "../shared/protocol.ts";
 import { COMPILED, ENTRIES, ROOT } from "./entries.ts";
-import { restoreRuntime } from "./herdr-core/runtime-file.ts";
+import { restoreRuntime, runtimeFile } from "./herdr-core/runtime-file.ts";
 import { herdrSocketPath } from "./herdr/client.ts";
 import { profileFolderRefusal } from "./profile-marker.ts";
 import { defaultStateDir, moveLegacyStateDir, updateStateDir } from "./update-state.ts";
@@ -25,6 +25,7 @@ export interface LaunchPlan {
   state_dir: string;
   probe: string;
   herdr: string;
+  runtime_file: string;
   argv: string[];
   env: Record<string, string>;
   release: { directory: string; revision: string };
@@ -68,6 +69,7 @@ export async function launchPlan(env: Env = process.env, platform: NodeJS.Platfo
     state_dir: stateDir,
     probe: `${probeHost(env["HOST"] ?? "127.0.0.1")}:${port}`,
     herdr: platform === "win32" && !socketPath.startsWith("\\\\.\\pipe\\") ? `\\\\.\\pipe\\${socketPath}` : socketPath,
+    runtime_file: join(appStateDir, runtimeFile(port)),
     argv: COMPILED ? [process.execPath, "serve"] : [process.execPath, ENTRIES.serve],
     env: { OVIS_MANAGED: "1", OVIS_RUNTIME_SWITCH: "1", OVIS_LAUNCHER: "1", OVIS_STATE_DIR: appStateDir, OVIS_SOURCE_ROOT: root, HERDR_SOCKET: socketPath },
     release,

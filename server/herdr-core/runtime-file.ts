@@ -42,10 +42,10 @@ export function saveRuntime(stateDir: string, port: number, saved: SavedRuntime)
   }
 }
 
-export function restoreRuntime(stateDir: string, port: number, id: string): boolean {
+export function restoreRuntime(stateDir: string, port: number, id: string, prior?: SavedRuntime | null): boolean {
   const saved = readSavedRuntime(stateDir, port);
   if (saved?.id !== id || saved.previous === null) return false;
-  if (saved.previous_detected) rmSync(join(stateDir, runtimeFile(port)), { force: true });
-  else saveRuntime(stateDir, port, { runtime: saved.previous, previous: null });
+  if (prior === null || (prior === undefined && saved.previous_detected)) rmSync(join(stateDir, runtimeFile(port)), { force: true });
+  else saveRuntime(stateDir, port, prior ?? { runtime: saved.previous, previous: null });
   return true;
 }

@@ -16,7 +16,7 @@ type Seen = { what: string; boot?: string; pid?: number; cwd?: string; notice?: 
 // in its folder exits at once, as a release that cannot start does.
 const SERVER = `
 import ${JSON.stringify(join(import.meta.dir, "launcher-channel.ts"))};
-import { appendFileSync, existsSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 const boot = process.env.OVIS_BOOT_ID;
 const say = (what) => appendFileSync(process.env.TEST_EVENTS, JSON.stringify({ what, boot, pid: process.pid, cwd: process.cwd(), notice: process.env.OVIS_UPDATE_NOTICE ?? null }) + "\\n");
 if (existsSync("fail-once") || existsSync("fail-always")) {
@@ -35,6 +35,11 @@ Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.PORT), fetch(request
   const url = new URL(request.url);
   if (url.pathname === "/api/health") return Response.json({ web_ui: { boot_id: boot }, runtime: "herdr-core" });
   if (url.pathname === "/send") { process.send(JSON.parse(url.searchParams.get("m"))); return new Response("sent"); }
+  if (url.pathname === "/restart-by-exit") {
+    writeFileSync(process.env.TEST_RUNTIME, JSON.stringify({ runtime: "herdr-core", previous: "herdr", id: "known" }));
+    setImmediate(() => process.exit(76));
+    return new Response("restarting");
+  }
   if (url.pathname === "/crash") { setTimeout(() => process.exit(3), 10); return new Response("crashing"); }
   return new Response("?", { status: 404 });
 } });
@@ -115,7 +120,8 @@ async function launch({ saved, env: extra = {} }: { saved?: (state: string) => s
   const plan = {
     lock: join(state, "launcher.lock"), state_dir: state, probe: `127.0.0.1:${port}`,
     herdr: process.platform === "win32" ? "\\\\.\\pipe\\ovis-launcher-test-none" : join(dir, "no-herdr.sock"),
-    argv: [process.execPath, join(dir, "server.ts")], env: { TEST_EVENTS: events, TEST_CURRENT: join(state, "current.json"), PORT: String(port) },
+    runtime_file: join(state, "runtime.json"),
+    argv: [process.execPath, join(dir, "server.ts")], env: { TEST_EVENTS: events, TEST_CURRENT: join(state, "current.json"), TEST_RUNTIME: join(state, "runtime.json"), PORT: String(port) },
     release: { directory: release ?? source, revision: release ? REVISION : "" }, source: { directory: source, revision: "" },
   };
   const env = { ...process.env, TEST_EVENTS: events, TEST_PLAN: JSON.stringify(plan), ...extra } as Record<string, string>;
@@ -185,6 +191,16 @@ describe.skipIf(LAUNCHER === null)("ovis-launcher", () => {
     expect(order.indexOf("start-failed")).toBeGreaterThan(-1);
     expect(order.indexOf("restored:known")).toBeGreaterThan(order.indexOf("start-failed"));
     expect(third.cwd).toBe(run.source);
+  }, LIMIT_MS * 2);
+
+  it("restores the saved runtime choice after a planned exit even without an IPC restart message", async () => {
+    const run = await launch();
+    const first = await accepted(run);
+    writeFileSync(join(run.source, "fail-once"), "");
+    expect((await fetch(`http://127.0.0.1:${run.port}/restart-by-exit`)).ok).toBe(true);
+    const restored = await acceptedAfter(run, first.boot!);
+    expect(restored.pid).not.toBe(first.pid);
+    expect(seen(run).map((event) => event.what)).toContain("restored:known");
   }, LIMIT_MS * 2);
 
   it("runs an update the server built once it answers, and records it", async () => {
