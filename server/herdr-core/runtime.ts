@@ -97,13 +97,27 @@ export function coreSocketPath(): string {
 }
 
 /**
- * The socket whose file tells one herdr from the next, for what is kept per herdr (drafts, lens, finishes): under
- * herdr-core the core's own, as the adapter HERDR_SOCKET names is made anew by every server start while the core and
- * its terminals live on. Another machine's terminals keep the adapter's: the core whose socket is here is not theirs.
+ * The core that tells one herdr from the next, for what is kept per herdr (drafts, lens, finishes), while HERDR_SOCKET
+ * names this runtime's adapter: that socket is made anew by every server start while the core and its terminals live
+ * on. It is the core `hc connect` reached as the runtime started, fixed then as the adapter's address is: its socket as
+ * hc names it and the pid it answered with, so a core behind a file that outlived another (a tunnel, an inode a
+ * remount gave out again) is still another. null where HERDR_SOCKET's own file says it: another runtime, another
+ * machine's terminals, Windows (the core's named pipe has no file), or a core that did not answer at the start.
  */
-export function herdrIdentitySocket(): string {
-  const herdr = herdrSocketPath();
-  return herdr === adapterSocket && hcMachine() === null ? coreSocketPath() : herdr;
+export function coreIdentity(): { socket: string; pid: number } | null {
+  return reached !== null && herdrSocketPath() === adapterSocket ? reached : null;
+}
+
+/** how long a start waits for the core to say its pid; past it the adapter's socket names the herdr, as before herdr-core had one */
+const REACHED_TIMEOUT_MS = 5_000;
+
+async function reachedCore(hc: HcConnection): Promise<{ socket: string; pid: number } | null> {
+  try {
+    return { socket: coreSocketPath(), pid: (await hc.call("server.status", {}, REACHED_TIMEOUT_MS)).pid };
+  } catch (error) {
+    console.warn(`[herdr-core] the core did not say its pid (${error instanceof Error ? error.message : String(error)}): drafts and views are kept for this server's run only`);
+    return null;
+  }
 }
 
 /**
@@ -123,6 +137,7 @@ function coreAnswers(path: string): Promise<boolean> {
 /** HERDR_SOCKET as this process had it before startRuntime pointed it at the adapter (null until then): a core `hc connect` starts hands its env to every pane */
 let herdrSocketBefore: { HERDR_SOCKET: string | undefined } | null = null;
 let adapterSocket: string | null = null;
+let reached: { socket: string; pid: number } | null = null;
 let children: AcpChildren | null = null;
 
 /** The registry of this runtime only, never a terminal with the same address on another core. */
@@ -204,6 +219,8 @@ export async function startRuntime(stateDir: string, find: (onRefused?: (bin: st
   adapterSocket = adapter.socketPath;
   children = acp;
   process.env["HERDR_SOCKET"] = adapter.socketPath;
+  // before the server reads its first snapshot: what it names the herdr by is fixed for the run
+  reached = unix && hcMachine() === null ? await reachedCore(hc) : null;
   serveRuntime(HERDR_CORE);
   return {
     socketPath: adapter.socketPath,
@@ -222,6 +239,7 @@ export async function startRuntime(stateDir: string, find: (onRefused?: (bin: st
     marker = null;
     terminalEnvironment = {};
     serveRuntime(null);
+    reached = null;
     found = null;
     search = null;
     lost = false;
