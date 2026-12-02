@@ -271,7 +271,9 @@ export function createCodexTranscriptParser(state: CodexParseState = { turns: []
           const turn = turns.at(-1);
           if (turn?.role === "assistant" && ts) turn.end_ts = ts;
           state.startedAt = undefined;
-          if (payload.type === "turn_aborted" && payload.reason === "interrupted" && ownTurn) {
+          // a sub-agent's own task_started moves activeTurnId to its turn: its root_turn_id still names the parent's
+          const rootTurn = !payload.root_turn_id || payload.turn_id === payload.root_turn_id;
+          if (payload.type === "turn_aborted" && payload.reason === "interrupted" && ownTurn && rootTurn) {
             turns.push({ role: "user", ts: ts || null, parts: [{ kind: "notice", text: "Stopped", source: "stopped" }] });
           }
         }

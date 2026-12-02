@@ -12,3 +12,10 @@ test("keeps the exact command prefix in a wrapped Codex approval option", () => 
     "No, and tell Codex what to do differently (esc)",
   ]);
 });
+
+test("joins a file name Codex wrapped inside the word, with no slash in it", () => {
+  // Codex 0.171.0, recorded with the app-server commands: `cat am-` / `quote-cst-quote-70112.txt` is one word
+  const recorded = JSON.parse(readFileSync(new URL("../fixtures/codex-app-server-commands-0.171.0.json", import.meta.url), "utf8")) as Record<string, { screen?: string }>;
+  const screen = Object.values(recorded).map((entry) => entry.screen ?? "").find((text) => text.includes("cat am-\n"))!;
+  expect(parseInteractivePrompt("codex", screen)?.options[1]?.label).toEndWith("&& cat am-quote-cst-quote-70112.txt` (p)");
+});

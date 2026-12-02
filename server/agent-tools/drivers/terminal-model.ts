@@ -41,12 +41,12 @@ function codexModelControl(paneId: string): ModelControl {
   };
 }
 
-type ConfirmModelSwitch = (paneId: string, label: string) => Promise<boolean>;
+type ConfirmModelSwitch = (paneId: string, label: string, card: string | null) => Promise<{ card: string; answered: boolean } | null>;
 
 function claudeTerminalControl(paneId: string, confirm: ConfirmModelSwitch | undefined): ModelControl {
   return claudeModelControl({
     offered: () => claudeModelList(),
-    ...(confirm && { confirm: (label) => confirm(paneId, label) }),
+    ...(confirm && { confirm: (label, card) => confirm(paneId, label, card) }),
     reported: async () => {
       const { metadata } = await paneConversation(paneId, undefined, { prompts: 1 });
       return { model: metadata.model, effort: metadata.reasoning_effort };

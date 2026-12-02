@@ -1719,10 +1719,12 @@ describe("a Codex turn that ended in an error", () => {
   it.each([
     { turn_id: "main", reason: "replaced" },
     { turn_id: "child", reason: "interrupted" },
-  ])("shows no stopped divider for an abort marked $reason on turn $turn_id", (abort) => {
-    const started = event({ type: "task_started", turn_id: "main" });
+    // a sub-agent whose own start the rollout records, interrupted under the parent's turn
+    { turn_id: "child", root_turn_id: "main", reason: "interrupted", childStarted: true },
+  ])("shows no stopped divider for an abort marked $reason on turn $turn_id", ({ childStarted, ...abort }) => {
+    const started = [event({ type: "task_started", turn_id: "main" }), ...childStarted ? [event({ type: "task_started", turn_id: "child", root_turn_id: "main" })] : []];
     const ended = event({ type: "turn_aborted", ...abort });
-    expect(parseCodexTranscript(jsonl(started, message("user", "Hi"), ended)).map(({ parts }) => parts)).toEqual([
+    expect(parseCodexTranscript(jsonl(...started, message("user", "Hi"), ended)).map(({ parts }) => parts)).toEqual([
       [{ kind: "text", text: "Hi" }],
     ]);
   });

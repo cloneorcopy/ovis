@@ -1811,16 +1811,25 @@ export async function handlePromptRequest(request: Request, url: URL, options: P
   }
 }
 
-/** The composer pick supplies consent only for the model it names, not any other Claude confirmation. */
-export async function confirmClaudeModelSwitch(pick: { paneId: string; label: string; signal: AbortSignal }, options: PromptRequestOptions): Promise<boolean> {
-  const { paneId, label, signal } = pick;
-  if (signal.aborted) return false;
+/**
+ * The composer pick supplies consent only for the model it names, not any other Claude confirmation, and only for the
+ * dialog `card` it first saw (null before it saw one): one that replaced it is the person's own. null: no such dialog
+ * shows. `answered` false: the answer was refused as the card changed under its reread, and that card may be answered
+ * again; any other end is final, even a key that went through but could not be acknowledged.
+ */
+export async function confirmClaudeModelSwitch(
+  pick: { paneId: string; label: string; card: string | null; signal: AbortSignal },
+  options: PromptRequestOptions,
+): Promise<{ card: string; answered: boolean } | null> {
+  const { paneId, label, card, signal } = pick;
+  if (signal.aborted) return null;
   const shown = await currentPrompt(paneId, { ...options, signal });
-  if (signal.aborted || shown === null || parsedByPublicPrompt.get(shown.prompt)?.claudeModelSwitch !== label) return false;
+  if (signal.aborted || shown === null || parsedByPublicPrompt.get(shown.prompt)?.claudeModelSwitch !== label) return null;
+  if (card !== null && shown.prompt.id !== card) return null;
   // The card's occurrence id and cursor are verified again in the same pane queue as a card tap.
-  // Do not try the answer again even if the key went through but could not be acknowledged.
-  await answerPrompt(pick, { pane_id: paneId, prompt_id: shown.prompt.id, option_index: 0 }, options);
-  return true;
+  const response = await answerPrompt(pick, { pane_id: paneId, prompt_id: shown.prompt.id, option_index: 0 }, options);
+  const code = response.ok ? null : ((await response.clone().json().catch(() => null)) as { error?: { code?: string } } | null)?.error?.code;
+  return { card: shown.prompt.id, answered: code !== "prompt_changed" };
 }
 
 async function answerPrompt(request: Pick<Request, "signal">, body: PromptAnswer, options: PromptRequestOptions): Promise<Response> {

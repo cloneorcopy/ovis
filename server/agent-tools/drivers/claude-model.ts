@@ -117,8 +117,12 @@ export interface ClaudeModelSources {
   reported(): Promise<{ model: string | null; effort: string | null }>;
   /** types one line of Claude's own into the pane, or the refusal where it is not at rest at an empty prompt */
   type(text: string): Promise<Refusal | null>;
-  /** Whether the matching model confirmation was found and submitted through its prompt card. */
-  confirm?(label: string): Promise<boolean>;
+  /**
+   * Answers Claude's confirmation of a switch to `label` through its prompt card, only the dialog `card` (any, while
+   * null): the card answered and whether that answer was final, or null where no such dialog shows (prompt.ts
+   * confirmClaudeModelSwitch).
+   */
+  confirm?(label: string, card: string | null): Promise<{ card: string; answered: boolean } | null>;
   readonly confirmMs?: number;
 }
 
@@ -153,14 +157,19 @@ export function claudeModelControl(sources: ClaudeModelSources): ModelControl {
       const refused = await sources.type("model" in change ? `/model ${change.model}` : `/effort ${change.effort}`);
       if (refused) throw new ModelChangeFailed(NOT_TYPED[refused.error.code] ?? refused.error.message);
       const deadline = Date.now() + (sources.confirmMs ?? CONFIRM_MS);
-      let attempted = false;
+      // the confirmation dialog this pick saw first, and whether it is settled: answered, or gone unanswered (the
+      // person answered it in the terminal: a dialog that shows after that is theirs, not this pick's)
+      let card: string | null = null;
+      let settled = false;
       for (;;) {
         if (says(await reported())) return;
-        if (!attempted && choice && await sources.confirm?.(choice.choice.label)) {
-          attempted = true;
-          continue; // delivery is not proof that Claude applied the change
+        if (!settled && choice && sources.confirm) {
+          const seen = await sources.confirm(choice.choice.label, card);
+          settled = seen === null ? card !== null : seen.answered;
+          if (seen !== null) card = seen.card;
+          if (seen?.answered) continue; // delivery is not proof that Claude applied the change
         }
-        if (Date.now() >= deadline) throw new ModelChangeFailed(attempted
+        if (Date.now() >= deadline) throw new ModelChangeFailed(card !== null
           ? "Claude Code asks you to confirm the model switch in its terminal"
           : "Claude Code did not confirm the change; check its terminal");
         await Bun.sleep(POLL_MS);

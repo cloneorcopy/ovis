@@ -241,13 +241,13 @@ function parseCodexApproval(screen: string): ParsedPrompt | null {
     for (const line of lines.slice(row.lineIndex + 1, rows[index + 1]?.lineIndex ?? lines.length)) {
       if (line.search(/\S/) !== column || isDivider(line)) break;
       const continuation = line.trimEnd().slice(column);
-      // Codex also wraps inside paths. Use the shown command to tell a split path from two arguments.
+      // Codex also wraps inside a word (a path, a file name). Use the shown command to tell a split word from two arguments.
       const quoted = label.split("`");
       const before = quoted.at(-1)?.match(/\S+$/)?.[0] ?? "";
       const after = continuation.split(/[\s`]/, 1)[0] ?? "";
-      const joinsPath = quoted.length % 2 === 0 && (continuation.startsWith("`")
-        || (before.includes("/") && after !== "" && command.includes(before + after)));
-      label += (joinsPath ? "" : " ") + continuation;
+      const joinsWord = quoted.length % 2 === 0 && (continuation.startsWith("`")
+        || (before !== "" && after !== "" && command.includes(before + after) && !command.includes(`${before} ${after}`)));
+      label += (joinsWord ? "" : " ") + continuation;
     }
     return label;
   });
