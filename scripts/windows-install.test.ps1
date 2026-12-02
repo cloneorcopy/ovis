@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+& (Join-Path $PSScriptRoot 'windows-install-handoff.test.ps1')
 $installer = Join-Path $PSScriptRoot '..\install.ps1'
 $originalPath = $env:PATH
 $originalLocalAppData = $env:LOCALAPPDATA
@@ -6,6 +7,7 @@ $originalUserProfile = $env:USERPROFILE
 $originalFromSource = $env:OVIS_FROM_SOURCE
 $env:OVIS_FROM_SOURCE = '1'
 $originalStateHome = $env:XDG_STATE_HOME
+$originalConfigHome = $env:XDG_CONFIG_HOME
 # the herdr plugin's cases: herdr-core on this PC, and Ovis's own settings in this account's profile, must not move them to
 # herdr-core (the herdr-core cases below set their own)
 $originalRuntime = $env:OVIS_RUNTIME
@@ -216,6 +218,10 @@ function Start-ScheduledTask {
     if ($state.tasks -notcontains $TaskName) { throw "No task $TaskName" }
     $state.herdrStarts += 'desktop'
     $state.coreDown = $false
+    if ($TaskName -like 'Ovis Ovis start *') {
+        New-Item -ItemType Directory -Force -Path $env:HERDR_PLUGIN_STATE_DIR | Out-Null
+        Set-Content -LiteralPath (Join-Path $env:HERDR_PLUGIN_STATE_DIR 'server.pid') -Value '1234'
+    }
     if (-not $state.herdrDies) { $state.running = $true }
 }
 function Unregister-ScheduledTask { [CmdletBinding()] param($TaskName, [switch]$Confirm) $state.tasks = @($state.tasks | Where-Object { $_ -ne $TaskName }) }
@@ -312,6 +318,7 @@ exit /b 1
     # herdr's state dir is the test's own (a section that needs another sets it and puts this back): the installer reads
     # a server a start recorded there (scripts/plugin.ts's server.pid and server.owner), and none of this PC's
     $env:XDG_STATE_HOME = Join-Path $ghStandIn 'state home'
+    $env:XDG_CONFIG_HOME = Join-Path $ghStandIn 'app config'
     # and so is %LOCALAPPDATA%, where the installer writes the launcher of herdr's sign-in start (ovis\start-herdr.ps1)
     $testLocalAppData = Join-Path $ghStandIn 'local app data'
     $env:LOCALAPPDATA = $testLocalAppData
@@ -1626,6 +1633,7 @@ public static class HcStandIn {
     $env:OVIS_RUNTIME = $originalRuntime
     $env:OVIS_HC_BIN = $originalHcBin
     if ($null -eq $originalStateHome) { Remove-Item Env:\XDG_STATE_HOME -ErrorAction SilentlyContinue } else { $env:XDG_STATE_HOME = $originalStateHome }
+    $env:XDG_CONFIG_HOME = $originalConfigHome
     Remove-Item Env:\OVIS_RELEASES_URL -ErrorAction SilentlyContinue
     if ($binaryScratch) { Remove-Item -LiteralPath $binaryScratch -Recurse -Force -ErrorAction SilentlyContinue }
     if ($herdrStandIn) { Set-Item Function:\herdr $herdrStandIn }
