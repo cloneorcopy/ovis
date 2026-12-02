@@ -1,8 +1,9 @@
-import { afterAll, expect, it } from "bun:test";
+import { afterAll, expect, it, spyOn } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { legacyName } from "../legacy-env.ts";
+import * as windowsLaunch from "../windows-herdr-start.ts";
 import { spawnHcConnect } from "./hc-connect.ts";
 import { HcConnection, HcError, HcReplyError } from "./connection.ts";
 import { FakeHcCore } from "./core.fake.ts";
@@ -38,6 +39,56 @@ it.skipIf(process.platform === "win32")("runs hc connect without the server's ow
     expect(inherited).toMatchObject(user);
   } finally {
     for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  }
+});
+
+it("reconnects to the same Windows core after the Ovis transport closes", async () => {
+  const platform = process.platform;
+  const path = platform === "win32" ? `\\\\.\\pipe\\ovis-w20b-${crypto.randomUUID()}` : join(dir, "w20b.sock");
+  const core = new FakeHcCore();
+  const server = await core.listen(path);
+  // No launcher is available: a running core must be reached without an auto-starting `hc connect`.
+  const bridge = () => new HcConnection(() => spawnHcConnect(join(dir, "no-such-hc"), { HC_SOCKET: path }));
+  const before = bridge();
+  const after = bridge();
+  Object.defineProperty(process, "platform", { value: "win32" });
+  try {
+    const { address } = await before.call("terminal.run", { argv: ["ping"] });
+    before.close();
+    expect((await after.call("terminal.list", {})).terminals).toMatchObject([{ address }]);
+  } finally {
+    Object.defineProperty(process, "platform", { value: platform });
+    before.close();
+    after.close();
+    await server.close();
+  }
+});
+
+it("opens a missing Windows core through the independent launcher, then waits for its pipe", async () => {
+  const platform = process.platform;
+  const path = platform === "win32" ? `\\\\.\\pipe\\ovis-w20b-${crypto.randomUUID()}` : join(dir, "cold.sock");
+  const core = new FakeHcCore();
+  const launchRequested = Promise.withResolvers<void>();
+  const launch = spyOn(windowsLaunch, "startIndependentWindowsCore").mockImplementation(async (_bin, env) => {
+    if (env["HC_SOCKET"] !== path || env["OVIS_TOKEN"] !== undefined) throw new Error("wrong core endpoint or an Ovis token leaked");
+    launchRequested.resolve();
+  });
+  const hc = new HcConnection(() => spawnHcConnect(join(dir, "no-such-hc"), { HC_SOCKET: path, OVIS_TOKEN: "not for hc" }));
+  Object.defineProperty(process, "platform", { value: "win32" });
+  try {
+    const hello = hc.hello();
+    await Promise.race([launchRequested.promise, hello]);
+    const server = await core.listen(path);
+    try {
+      expect((await hello).core.id).toBe("fake0000");
+    } finally {
+      hc.close();
+      await server.close();
+    }
+  } finally {
+    hc.close();
+    Object.defineProperty(process, "platform", { value: platform });
+    launch.mockRestore();
   }
 });
 
