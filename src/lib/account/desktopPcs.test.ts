@@ -285,16 +285,20 @@ it("keeps the own-page link when the server refuses to open an answered PC", asy
 it.each(["a fresh answered check", "the conflicting roster row leaving"] as const)("retries a refused open on %s", async (trigger) => {
   const roster: Roster = trigger === "a fresh answered check" ? [] : [{ id: "paired-office", server_id: office.server_id }];
   const first = Promise.withResolvers<Response>();
+  // each open says it arrived: the hook sends it from its own effects, after the act that set it off may have ended
+  const arrived = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
   let opens = 0;
   await withDesktopLink((path) => {
     if (path === `${relayApi}/signs`) return signs((tell) => tell({ ready: true }));
     if (path === `${relayApi}/open`) {
+      arrived[opens]?.resolve();
       if (++opens === 1) return first.promise;
       return Response.json({ machine: { id: "account-office" } });
     }
     return new Response(null, { status: 404 });
   }, async ({ checked, checks, recheck, setRoster }) => {
     await act(async () => { checked.resolve(answered); });
+    await arrived[0]!.promise;
     expect(opens).toBe(1);
     await act(async () => {
       first.resolve(trigger === "a fresh answered check"
@@ -304,6 +308,7 @@ it.each(["a fresh answered check", "the conflicting roster row leaving"] as cons
     expect(opens).toBe(1);
     if (trigger === "a fresh answered check") await act(async () => { recheck(); });
     else await setRoster([]);
+    await arrived[1]!.promise;
     expect({ opens, checks: checks() }).toEqual({ opens: 2, checks: trigger === "a fresh answered check" ? 2 : 1 });
     await act(async () => { recheck(); });
     expect(opens).toBe(2);
