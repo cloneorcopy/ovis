@@ -72,6 +72,8 @@ beforeAll(async () => {
     if (path === "/report.txt") return new Response("the agent's report\n", { headers: { "content-type": "text/plain", "content-disposition": "attachment; filename=report.txt" } });
     // a download whose bytes stop after the first: it stays downloading
     if (path === "/slow.bin") return new Response(new ReadableStream({ start: (controller) => controller.enqueue(new Uint8Array(1024)), pull: () => new Promise(() => {}) }), { headers: { "content-type": "application/octet-stream", "content-disposition": "attachment; filename=slow.bin" } });
+    if (path === "/alert") return new Response("<!doctype html><title>Alert</title><script>alert('Saved!')</script><p>after the alert</p>", { headers: { "content-type": "text/html" } });
+    if (path === "/confirm") return new Response(`<!doctype html><title>Delete</title><button onclick="document.title = confirm('Delete everything?') ? 'deleted' : 'kept'">Delete</button>`, { headers: { "content-type": "text/html" } });
     if (path === "/framed") return new Response(`<!doctype html><title>Framed</title><iframe src="/inner"></iframe>`, { headers: { "content-type": "text/html" } });
     if (path === "/inner") return new Response(`<!doctype html><a id="get" href="/report.txt">report</a>`, { headers: { "content-type": "text/html" } });
     // a file past the largest download the test's browser keeps
@@ -167,15 +169,14 @@ describe.skipIf(program === null)("a server's own browser behind the agents' end
       const picture = await host.picture(listed!.id);
       expect(picture?.type).toBe("image/jpeg");
       expect(jpegWidth(new Uint8Array(await picture!.arrayBuffer()))).toBeLessThanOrEqual(PICTURE_WIDTH);
-      // a dialog holds the tab: the picture is given up rather than waited for as long as the request
-      const opened = new Promise<{ dismiss(): Promise<void> }>((shown) => page.once("dialog", shown));
-      const alerted = page.evaluate(() => alert("held"));
-      const dialog = await opened;
+      // a page busy in a long script holds the tab: the picture is given up rather than waited for as long as the request
+      const started = page.waitForEvent("console", (said) => said.text() === "busy");
+      const busy = page.evaluate(() => { console.log("busy"); const until = Date.now() + 8000; while (Date.now() < until); });
+      await started;
       const asked = performance.now();
       expect(await host.picture(listed!.id)).toBeNull();
       expect(performance.now() - asked).toBeLessThan(5000);
-      await dialog.dismiss();
-      await alerted;
+      await busy;
     } finally {
       await a.close();
     }
@@ -307,6 +308,28 @@ describe.skipIf(program === null)("a server's own browser behind the agents' end
       const fourth = await begin(`http://a.localhost:${site.port}/slow.bin?4`);
       expect(await fourth.failure()).toBeString();
       expect((await host.results()).map((each) => each.name)).toEqual(["slow.bin", "slow.bin", "slow.bin"]);
+    } finally {
+      await a.close();
+    }
+  }, 60_000);
+
+  it("answers a page's dialogs at once, never OK to a confirm, so neither the agent nor the tab's picture waits on one", async () => {
+    const a = await connect(tokens.a);
+    try {
+      const page = await a.contexts()[0]!.newPage();
+      // as Playwright MCP does: it hears each dialog and leaves it up until the agent answers
+      const met: string[] = [];
+      page.on("dialog", (dialog) => { met.push(`${dialog.type()}: ${dialog.message()}`); });
+      /** `done`, or why not: a page under a dialog nobody answers runs no script */
+      const within = <T>(done: Promise<T>) => Promise.race([done, new Promise<never>((_, failed) => setTimeout(() => failed(new Error("the page waited on its dialog")), 10_000))]);
+      await page.goto(`http://a.localhost:${site.port}/alert`);
+      expect(await within(page.evaluate(() => document.body.textContent))).toBe("after the alert");
+      const id = (await host.tabs()).find((tab) => tab.address === `http://a.localhost:${site.port}/alert`)!.id;
+      expect(await within(host.picture(id))).not.toBeNull();
+      await page.goto(`http://a.localhost:${site.port}/confirm`);
+      await page.getByRole("button", { name: "Delete" }).click();
+      expect(await within(page.evaluate(() => document.title))).toBe("kept");
+      expect(met).toEqual(["alert: Saved!", "confirm: Delete everything?"]);
     } finally {
       await a.close();
     }

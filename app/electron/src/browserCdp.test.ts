@@ -73,6 +73,8 @@ beforeAll(async () => {
       const signedIn = request.headers.get("cookie")?.includes("fixture=1");
       return new Response(signedIn ? "<title>Signed in</title>" : "<title>Signed out</title>", { headers: { "content-type": "text/html", ...(url.searchParams.has("signIn") ? { "set-cookie": "fixture=1; Path=/" } : {}) } });
     }
+    if (url.pathname === "/alert") return new Response("<!doctype html><title>Alert</title><script>alert('Saved!')</script><p>after the alert</p>", { headers: { "content-type": "text/html" } });
+    if (url.pathname === "/confirm") return new Response(`<!doctype html><title>Delete</title><button onclick="document.title = confirm('Delete everything?') ? 'deleted' : 'kept'">Delete</button>`, { headers: { "content-type": "text/html" } });
     return new Response(PAGE, { headers: { "content-type": "text/html" } });
   } });
   const built = await Bun.build({ entrypoints: [join(import.meta.dir, "browserCdp.harness.ts")], outdir: join(root, "build"), target: "node", format: "cjs", external: ["electron"] });
@@ -138,6 +140,26 @@ describe.skipIf(!linux)("the built-in browser's agent endpoint in Electron", () 
         await b.close();
       }
       expect(grantedPanes(join(root, "tokens")).sort((x, y) => x.pane.localeCompare(y.pane))).toEqual([{ pane: "pa", kind: "claude" }, { pane: "pb", kind: "codex" }]);
+    } finally {
+      await a.close();
+    }
+  }, 60_000);
+
+  it("answers a page's dialogs at once, never OK to a confirm, so the agent does not wait on one nobody sees", async () => {
+    const a = await connect(tokens.a);
+    try {
+      const page = await a.contexts()[0]!.newPage();
+      // as Playwright MCP does: it hears each dialog and leaves it up until the agent answers
+      const met: string[] = [];
+      page.on("dialog", (dialog) => { met.push(`${dialog.type()}: ${dialog.message()}`); });
+      /** `done`, or why not: a page under a dialog nobody answers runs no script */
+      const within = <T>(done: Promise<T>) => Promise.race([done, new Promise<never>((_, failed) => setTimeout(() => failed(new Error("the page waited on its dialog")), 10_000))]);
+      await page.goto(`http://a.localhost:${site.port}/alert`);
+      expect(await within(page.evaluate(() => document.body.textContent))).toBe("after the alert");
+      await page.goto(`http://a.localhost:${site.port}/confirm`);
+      await page.getByRole("button", { name: "Delete" }).click();
+      expect(await within(page.evaluate(() => document.title))).toBe("kept");
+      expect(met).toEqual(["alert: Saved!", "confirm: Delete everything?"]);
     } finally {
       await a.close();
     }

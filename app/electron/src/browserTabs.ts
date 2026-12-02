@@ -205,7 +205,7 @@ export class BrowserTabs {
     if (sameProfile >= MAX_BROWSER_TABS || !this.decide(url, null).allowed) return null;
     const partition = sessions.fromPartition(profile === "mine" ? MINE_PARTITION : agentPartition(grant));
     this.guard(partition, profile);
-    const view = new WebContentsView({ webPreferences: { session: partition, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, devTools: false, safeDialogs: true } });
+    const view = new WebContentsView({ webPreferences: { session: partition, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, devTools: false, safeDialogs: true, disableDialogs: profile === "agent" } });
     // a page lays out at its view's size, drawn or not: one no person has placed yet gets a desktop window's
     view.setBounds({ x: 0, y: 0, ...DESKTOP_SIZE });
     const tab: Tab = { id: this.nextId++, profile, owner: profile === "agent" ? owner : null, grant: profile === "agent" ? grant : null, view, allowed: null, title: "", held: false };
@@ -527,7 +527,7 @@ export class BrowserTabs {
     if ([...this.tabs.values()].filter((tab) => tab.profile === "agent").length >= MAX_BROWSER_TABS) return null;
     const partition = sessions.fromPartition(agentPartition(agent.grant));
     this.guard(partition, "agent");
-    const view = new WebContentsView({ webPreferences: { session: partition, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, devTools: false, safeDialogs: true } });
+    const view = new WebContentsView({ webPreferences: { session: partition, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, devTools: false, safeDialogs: true, disableDialogs: true } });
     view.setBounds({ x: 0, y: 0, ...DESKTOP_SIZE });
     const tab: Tab = { id: this.nextId++, profile: "agent", owner: agent.pane, grant: agent.grant, view, allowed: { allowed: true, url: "about:blank", origin: "about:blank" } as Allowed, title: "", held: false };
     this.tabs.set(tab.id, tab);
@@ -669,7 +669,13 @@ export class BrowserTabs {
 
   private watch(tab: Tab): void {
     const contents: WebContents = tab.view.webContents;
-    if (tab.profile === "agent") contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+    if (tab.profile === "agent") {
+      contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+      // its page's dialogs never show (disableDialogs): an alert goes on at once, a confirm is cancelled, never "OK" to a
+      // question like "Delete everything?", as nobody sees a box the agent's commands would wait on. A page that asks
+      // before it is left (beforeunload) is left: its agent asked to go
+      contents.on("will-prevent-unload", (event) => event.preventDefault());
+    }
     contents.setWindowOpenHandler(({ url }) => {
       if (!this.tabs.has(tab.id)) return { action: "deny" };
       // a window the page opens is a tab of the same profile and, for an agent's, of the same pane
@@ -708,3 +714,4 @@ export class BrowserTabs {
     contents.on("destroyed", () => { if (this.tabs.get(tab.id) === tab) this.close(tab.id); });
   }
 }
+
