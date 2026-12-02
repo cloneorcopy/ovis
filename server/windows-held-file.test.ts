@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as herdr from "./herdr/client.ts";
 import { ompTranscriptPath } from "./conversation.ts";
-import { ompHeldOpen, ompPaneRoute, ompRouteTranscript, type OmpRoute } from "./omp.ts";
-import { forgetWindowsOmpProof, windowsOmpHeld } from "./omp-windows.ts";
+import { ompHeldOpen, ompPaneRoute, ompRouteTranscript, windowsOmpHeld, type OmpRoute } from "./omp.ts";
+import { forgetWindowsHeldFile } from "./windows-held-file.ts";
 
 type Holders = NonNullable<Parameters<typeof windowsOmpHeld>[1]>;
 
@@ -121,7 +121,7 @@ describe("Windows omp pane route", () => {
   });
   afterEach(() => {
     restore();
-    forgetWindowsOmpProof(paneId);
+    forgetWindowsHeldFile(paneId);
     rmSync(root, { recursive: true, force: true });
   });
   async function resolve(holders: Holders) {
