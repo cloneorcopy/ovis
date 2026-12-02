@@ -16,12 +16,12 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, openSync, writeSync } from "node:fs";
 import { readlink } from "node:fs/promises";
 import { meetsMinVersion } from "../../shared/agent-catalog.ts";
-import { claudeForegroundSession, claudeResumeArgv, isClaudeProcess } from "../claude-store.ts";
+import { claudeForegroundSession, claudeResumeArgv, darwinProcess, isClaudeProcess } from "../claude-store.ts";
 import { codexShownRollout, rolloutThread } from "../codex.ts";
 import { codexResumeArgv } from "../approvals/codex.ts";
 import { isCodexExecutable } from "../codex-executable.ts";
 import { darwinTerminal } from "../darwin-process.ts";
-import { envEntry, psEnvironmentLine, readLinuxEnviron } from "../process-env.ts";
+import { envEntry, readLinuxEnviron } from "../process-env.ts";
 import type { HcConnection } from "./connection.ts";
 import type { Foreground, Terminal } from "./hc-api.generated.ts";
 
@@ -138,11 +138,11 @@ export const linuxProcesses: ResumeProcesses = {
   write: writeTty,
 };
 
-/** macOS: the token from `ps -E` (this user's processes only), the terminal from the kernel's process record. */
+/** macOS: both from the kernel's process records (`ps -E` shows no environment on macOS 27), this user's processes only. */
 export const darwinProcesses: ResumeProcesses = {
   token: async (pid) => {
-    const line = await psEnvironmentLine(pid);
-    return line === null ? null : / OSC7577_TOKEN=([A-Za-z0-9_-]+)(?= |\n|$)/.exec(line)?.[1] ?? null;
+    const environ = darwinProcess.environment(pid);
+    return environ === null ? null : envEntry(environ.split("\0"), "OSC7577_TOKEN");
   },
   tty: async (pid) => {
     const tty = darwinTerminal(pid)?.tty;
