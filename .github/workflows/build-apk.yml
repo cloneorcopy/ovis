@@ -1,0 +1,51 @@
+name: build-apk
+
+# Builds a debug-signed nightly APK of the Android app from this branch and keeps it as a
+# workflow artifact, so the shell can be tried without an Android toolchain on a workstation.
+
+on:
+  push:
+    branches: [apk-build]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install the client's packages
+        run: bun install --frozen-lockfile
+      - name: Install the app's packages
+        working-directory: app
+        run: bun install --frozen-lockfile
+      - name: Build the pages and the shell the app carries
+        working-directory: app
+        run: bun run build:web && bunx cap sync android
+      - name: Build the nightly APK
+        working-directory: app/android
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          ./gradlew --no-daemon :app:assembleNightly
+      - name: Keep the APK and its hash
+        run: |
+          mkdir -p out
+          cp app/android/app/build/outputs/apk/nightly/app-nightly.apk out/ovis-patched.apk
+          cd out && sha256sum ovis-patched.apk > ovis-patched.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ovis-apk-patched
+          path: out/ovis-patched.apk*
+          if-no-files-found: error
