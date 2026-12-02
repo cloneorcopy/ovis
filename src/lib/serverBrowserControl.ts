@@ -6,16 +6,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MAX_UPLOAD_BYTES, UPLOAD_CHUNK_BYTES, type BrowserInput } from "../../shared/browser-input.ts";
 import { machinePath } from "../../shared/machines.ts";
+import { LIMITS_V1 } from "../../shared/relay-mux.ts";
 import { apiFetch } from "./api-request-id.ts";
 import { useMachineSessions } from "./machineSessionContext.tsx";
 
-export type BrowserControlProblem = "busy" | "gone" | "refused" | "copy" | "too_large" | "not_sent";
+export type BrowserControlProblem = "busy" | "gone" | "refused" | "copy" | "too_large" | "paste_too_large" | "not_sent";
 
 export interface ServerBrowserControl {
   /** the PC lets this connection take its browser's tabs */
   available: boolean;
   holder: "you" | "other" | null;
-  /** a file chooser the tab's page opened while held, waiting for files */
+  /** a file chooser the tab's page opened while held, waiting for files: the same object until the page opens another */
   chooser: { multiple: boolean } | null;
   /** how much of the picked files went, in percent, while they go */
   sending: number | null;
@@ -38,6 +39,8 @@ export function useServerBrowserControl(machineId: string, tab: string): ServerB
   const [problem, setProblem] = useState<BrowserControlProblem | null>(null);
   const held = useRef(false);
   held.current = holder === "you";
+  // a take asked for and not answered yet: leaving meanwhile still gives the tab back once the PC grants it
+  const taking = useRef(false);
 
   useEffect(() => {
     if (socket === null) return;
@@ -45,11 +48,13 @@ export function useServerBrowserControl(machineId: string, tab: string): ServerB
       switch (message.type) {
         // a new connection holds nothing: the PC gave the tab back when the old one ended
         case "features":
+          taking.current = false;
           setHolder(null);
           setChooser(null);
           return;
         case "browser-control":
           if (message.tab !== tab) return;
+          taking.current = false;
           setHolder(message.holder);
           if (message.holder !== "you") setChooser(null);
           return;
@@ -60,6 +65,7 @@ export function useServerBrowserControl(machineId: string, tab: string): ServerB
           if (message.tab === tab) setChooser({ ticket: message.ticket, multiple: message.multiple });
           return;
         case "error":
+          if (message.code in PROBLEMS) taking.current = false;
           if (message.code === "browser_not_held") setHolder(null);
           else if (message.code in PROBLEMS) setProblem(PROBLEMS[message.code]!);
           return;
@@ -68,16 +74,27 @@ export function useServerBrowserControl(machineId: string, tab: string): ServerB
     // leaving the tab's view gives it back to its agent
     return () => {
       off();
-      if (held.current) socket.browserControl(tab, "give");
+      if (held.current || taking.current) socket.browserControl(tab, "give");
+      taking.current = false;
     };
   }, [socket, tab]);
 
   const take = useCallback(() => {
     setProblem(null);
+    taking.current = socket !== null;
     socket?.browserControl(tab, "take");
   }, [socket, tab]);
   const give = useCallback(() => socket?.browserControl(tab, "give"), [socket, tab]);
-  const input = useCallback((each: BrowserInput) => socket?.browserInput(tab, each), [socket, tab]);
+  const input = useCallback((each: BrowserInput) => {
+    if (each.kind === "insert") {
+      // text whose message, its JSON escapes included, is past what the relay carries in one (a paste) is said here: sent,
+      // it would close the connection there, and the PC takes no more at once anyway
+      const message = JSON.stringify({ type: "browser-input", tab, input: each });
+      if (new TextEncoder().encode(message).length > LIMITS_V1.max_ws_message_bytes) return setProblem("paste_too_large");
+      setProblem((was) => was === "paste_too_large" ? null : was);
+    }
+    socket?.browserInput(tab, each);
+  }, [socket, tab]);
   const dismiss = useCallback(() => setChooser(null), []);
 
   const send = useCallback(async (files: readonly File[]) => {
@@ -111,5 +128,7 @@ export function useServerBrowserControl(machineId: string, tab: string): ServerB
     }
   }, [chooser, machineId, tab]);
 
-  return { available: socket?.controlsBrowser() === true, holder, chooser: chooser && { multiple: chooser.multiple }, sending, problem, take, give, input, send, dismiss };
+  // the chooser as it came, one object until the page opens another: opening the device's picker again for the same
+  // one would cut off the picker on screen
+  return { available: socket?.controlsBrowser() === true, holder, chooser, sending, problem, take, give, input, send, dismiss };
 }
