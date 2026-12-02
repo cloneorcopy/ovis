@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { AcpChildren } from "../acp/children.ts";
 import { chmodSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { startHerdrCoreAdapter, type HerdrCoreAdapter } from "./adapter.ts";
-import { HcConnection } from "./connection.ts";
+import { HcConnection, HcReplyError } from "./connection.ts";
 import { spawnHcConnect } from "./hc-connect.ts";
 import { MachineScopedConnection } from "./machine-scope.ts";
 import { SeenMarker } from "./seen-label.ts";
@@ -115,7 +115,8 @@ async function reachedCore(hc: HcConnection): Promise<{ socket: string; pid: num
   try {
     return { socket: coreSocketPath(), pid: (await hc.call("server.status", {}, REACHED_TIMEOUT_MS)).pid };
   } catch (error) {
-    console.warn(`[herdr-core] the core did not say its pid (${error instanceof Error ? error.message : String(error)}): drafts and views are kept for this server's run only`);
+    // a core that cannot be reached at all is reported by every call the server makes to it; one that answers without its pid only here
+    if (error instanceof HcReplyError) console.warn(`[herdr-core] the core did not say its pid (${error.message}): drafts and views are kept for this server's run only`);
     return null;
   }
 }
