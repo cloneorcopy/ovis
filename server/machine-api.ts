@@ -6,7 +6,7 @@ import type { SharedPreferences } from "../shared/preferences.ts";
 import type { PanePromptResponse, SessionSnapshot } from "../shared/protocol.ts";
 import type { SeenFinish } from "../shared/seen.ts";
 import type { DeviceStore } from "./devices.ts";
-import { AccountPcError, MachineActionRequired, MachineForwardError, MachineManager, PcUpdateRefused, type AccountPcFailure } from "./machines.ts";
+import { AccountPcError, MachineActionRequired, MachineForwardError, MachineManager, PcUpdateRefused, WindowPcError, type AccountPcFailure } from "./machines.ts";
 import { TypedCodeError, type TypedCodeFailure } from "../shared/relay-code-offer.ts";
 import { TargetAccountPcError } from "../shared/relay-channel.ts";
 import { TailnetPcError } from "./tailnet-pcs.ts";
@@ -40,6 +40,64 @@ export const ACCOUNT_PC_OWNER_ONLY = "Add PCs of your account on this PC itself,
  * this server's row there, which for a PC added from the account only watches (read_only), as for any write.
  */
 const ACCOUNT_PC_PATH = /^machines\/relay\/account\/(?:check|start|pair)$/;
+export const WINDOW_PC_PATH = /^\/api\/machines\/relay\/account\/(open|signs|sign)$/;
+export const windowPcOnly = (): Response => fail("own_window_only", "Use account PCs from this PC's own window.", 403);
+
+async function handleWindowPc(request: Request, action: string, manager: MachineManager, onRevoke?: (close: () => void) => () => void): Promise<Response> {
+  if (action === "signs") {
+    if (request.method !== "GET") return fail("method_not_allowed", "Use GET", 405);
+    const encoder = new TextEncoder();
+    let cancel = (): void => {};
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        let closed = false;
+        let unwatch: (() => void) | undefined;
+        let unwatchRevoke: (() => void) | undefined;
+        const finish = (closeBody: boolean): void => {
+          if (closed) return;
+          closed = true;
+          request.signal.removeEventListener("abort", close);
+          unwatch?.();
+          unwatchRevoke?.();
+          if (closeBody) controller.close();
+        };
+        const close = (): void => finish(true);
+        cancel = () => finish(false);
+        if (request.signal.aborted) { close(); return; }
+        request.signal.addEventListener("abort", close, { once: true });
+        const line = (value: unknown): void => {
+          if (closed) return;
+          if ((controller.desiredSize ?? 0) <= 0) { close(); return; }
+          controller.enqueue(encoder.encode(`${JSON.stringify(value)}\n`));
+        };
+        line({ ready: true });
+        unwatch = manager.watchWindowSigns({ send: line, close });
+        unwatchRevoke = closed ? undefined : onRevoke?.(close);
+        if (closed) { unwatch(); unwatchRevoke?.(); }
+      },
+      cancel() { cancel(); },
+    }, { highWaterMark: 64 });
+    return new Response(stream, { headers: { "content-type": "application/x-ndjson", "cache-control": "no-store", "x-accel-buffering": "no" } });
+  }
+  if (request.method !== "POST") return fail("method_not_allowed", "Use POST", 405);
+  const body: unknown = await request.json().catch(() => null);
+  if (!isJsonObject(body)) return fail("invalid_body", "Expected a JSON object", 400);
+  if (action === "sign") {
+    if (typeof body.id !== "string" || typeof body.signature !== "string" || !/^[A-Za-z0-9_-]{86}$/.test(body.signature)) {
+      return fail("invalid_body", "Expected a challenge id and signature", 400);
+    }
+    if (!manager.answerWindowSign(body.id, body.signature)) return fail("unknown_challenge", "That challenge is no longer pending.", 404);
+    return new Response(null, { status: 204 });
+  }
+  try {
+    return jsonResponse({ machine: wireMachine(await manager.openAccountPc(body.pc, body.public_key), false) });
+  } catch (error) {
+    if (error instanceof AccountPcError && error.failure === "invalid") return fail("invalid_body", error.message, 400);
+    if (!(error instanceof WindowPcError)) throw error;
+    const status = { invalid_body: 400, already_listed: 409, machine_unavailable: 502 }[error.code];
+    return fail(error.code, error.message, status);
+  }
+}
 
 /** POST /api/machines/relay/account/*: the status each refusal answers, as `account_pc_<failure>`. */
 const ACCOUNT_PC_STATUS: Record<AccountPcFailure, number> = {
@@ -142,8 +200,10 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
   /** OVIS_ACCOUNT_OPENS_ALL is on here: only then does the roster carry a block to another PC's account records */
   accountOpensAll = false, source?: Pick<DeviceStore, "accountPolicyActive" | "accountError">,
   /** an account-joined device (DeviceStore.isAccountRow): its roster is accountRoster, and no PC's boot is proved for it */
-  accountRow = false, ovisPort?: number): Promise<Response> {
+  accountRow = false, ovisPort?: number, ownWindow = false): Promise<Response> {
   const url = new URL(request.url);
+  const windowPc = WINDOW_PC_PATH.exec(url.pathname)?.[1];
+  if (windowPc && !ownWindow) return windowPcOnly();
   // A PC's file opens as this PC's /api/fs/file does, from any navigation: reading it changes
   // nothing, and Chrome on Android shows a PDF in the viewer's frame as an "Open" button whose
   // navigation is cross-site. Every other PC route still answers only this app.
@@ -154,6 +214,10 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
   if (!["GET", "HEAD"].includes(request.method) && request.headers.get("x-herdr-machine") !== "1") return fail("invalid_machine_request", "Use PC controls from this app", 403);
   // an empty segment is never a route: dropping it would forward `<id>//fs/file` as `fs/file`
   if (nonCanonicalPath(url.pathname)) return fail("not_found", "not found", 404);
+  if (windowPc) {
+    setRequestRoute(url.pathname);
+    return handleWindowPc(request, windowPc, manager, onRevoke);
+  }
   const parts = url.pathname.slice("/api/machines".length).split("/").filter(Boolean);
   // one rule for every change to this PC's PCs (adding, setting up, approving, updating, turning on or off, removing,
   // its settings): the owner from any device he signed in or paired himself, from this app's own page. A PC's own
@@ -438,7 +502,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
     if (parts[0] === "update-all" && parts.length === 1) {
       setRequestRoute("/api/machines/update-all");
       if (request.method !== "POST") return fail("method_not_allowed", "Use POST", 405);
-      return jsonResponse(manager.updateAll() satisfies PcUpdateAll, 202);
+      return jsonResponse(manager.updateAll(ownWindow) satisfies PcUpdateAll, 202);
     }
     if (parts[0] === "runtime" && parts[1] === "move-all" && parts.length === 2) {
       setRequestRoute("/api/machines/runtime/move-all");
@@ -448,6 +512,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       if (!updateRequestAllowed(request)) return fail("forbidden", MOVE_FROM_PAGE, 403);
       const plans = moveAllPlans(await request.json().catch(() => null), manager.list().length);
       if (!plans) return fail("invalid_body", "Expected { plans: [{ machine_id, revision }] }, each PC once", 400);
+      if (!ownWindow && plans.some(({ machine_id }) => manager.ownWindowDrives(machine_id))) return fail("read_only", "this device can only watch", 403);
       return jsonResponse(await moveAll(manager, plans), 202);
     }
     const id = parts[0]!;

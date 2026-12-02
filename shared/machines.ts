@@ -49,8 +49,10 @@ export interface Machine {
   route?: "relay" | "direct";
   /** on a direct `route`, which network carries it: Tailscale's, or the PC's own (`lan`). Absent otherwise, and from an older server. */
   direct_via?: "lan" | "tailscale";
-  /** a relay PC that admitted this server only to watch (another PC of the account joined through it): reads pass, writes are refused there */
+  /** A relay PC that devices of this server may only watch. */
   view_only?: true;
+  /** The own desktop window drives this relay PC with its sign-in key; every other caller only watches. */
+  own_window_drives?: true;
   /**
    * The PC's relay ID (server/relay/identity.ts) as its own server has it: the local PC's own, an SSH PC's
    * from its /api/health. Absent where that server has none, or is older. What a device turns its alerts off by.

@@ -47,6 +47,8 @@
 button.machine-title { cursor: pointer; }
 button.machine-title:focus-visible { outline-offset: calc(var(--ring-offset) * -1); }
 
+.machine-offline-toggle:hover { background: var(--side-hover); }
+
 .machine-name {
   min-width: 0;
   overflow: hidden;
@@ -128,6 +130,12 @@ button.machine-title:focus-visible { outline-offset: calc(var(--ring-offset) * -
 
 /* the PC this device reaches through the relay, its carrier lost: the dot is the button that says why */
 .machine-lost { width: var(--side-action); }
+
+/* a pointer shows a PC's + on its row (Tab still reaches it); a touch screen always shows it, on the same line */
+@media (hover: hover) and (pointer: fine) and (min-width: 769px) {
+  .machine-header > .machine-new { opacity: 0; }
+  .machine-header:is(:hover, :focus-within) > .machine-new { opacity: 1; }
+}
 .machine-lost > .machine-dot { margin-left: 0; }
 
 .machine-new-row {

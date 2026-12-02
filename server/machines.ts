@@ -41,8 +41,10 @@ import { readMoveOffer } from "./remote-move.ts";
 
 import { TargetAccountPcError, type RelaySocket } from "../shared/relay-channel.ts";
 import { savedIdentityReader } from "./relay/identity.ts";
-import { MuxProtocolError } from "../shared/relay-mux.ts";
-import { newRouteProbes, openRelayPcTunnel, RelayPcKey, RelayPcOutdated, RelayPcRefused, relayPcLabel, removeRelayPcKey, vouchedSupport, type RelayPcTunnel, type RouteProbes, type VouchedSupport } from "./relay-pc.ts";
+import { MAX_DIRECT_CARRIERS, MuxProtocolError } from "../shared/relay-mux.ts";
+import { newRouteProbes, openRelayPcTunnel, RelayPcKey, RelayPcOutdated, RelayPcRefused, relayPcLabel, removeRelayPcKey, serverDialable, vouchedSupport, WindowRelayPcKey, type RelayPcTunnel, type RouteProbes, type VouchedSupport } from "./relay-pc.ts";
+import { base64url } from "../shared/relay-device.ts";
+import { relayClock } from "./relay/session.ts";
 import { importPublicKey } from "../shared/relay-e2ee.ts";
 import { deriveServerId } from "../shared/relay-server-proof.ts";
 import { validateOffer } from "../shared/relay-offer.ts";
@@ -54,7 +56,20 @@ import { addressBootId, addressOrigin, AddressPcError, AddressPcRefused, checkAd
 const RELAY_FOUND_MS = 10 * 60_000;
 /** the account service keeps an admission for 10 minutes: a key made for another PC of the account waits no longer */
 const ACCOUNT_PC_MS = 10 * 60_000;
+const WINDOW_PC_GRACE_MS = 15_000;
+const WINDOW_SIGNATURE_MS = 20_000;
 const WEB_FORWARDS_PER_MACHINE = 8;
+
+export class WindowPcError extends Error {
+  constructor(readonly code: "invalid_body" | "already_listed" | "machine_unavailable", message: string) { super(message); }
+}
+
+class WindowSignatureTimeout extends Error {
+  constructor() { super("The desktop window did not sign in time."); }
+}
+
+interface WindowChallenge { readonly id: string; readonly server_id: string; readonly nonce: string }
+interface WindowSigner { send(challenge: WindowChallenge): void; close(): void }
 
 export class MachineForwardError extends Error {
   constructor(readonly code: "machine_not_found" | "forward_not_ssh" | "machine_offline" | "forward_busy" | "forward_cancelled" | "forward_failed", message: string) {
@@ -89,6 +104,7 @@ interface Runtime {
   ssh?: SshConnection;
   webForwards?: WebForwards;
   tunnel?: RelayPcTunnel;
+  windowKey?: WindowRelayPcKey;
   forward?: AddressPcForward;
   routeProbes?: RouteProbes;
   hc?: { id: string; name: string; bridge?: MachineBridge };
@@ -459,6 +475,10 @@ export class MachineManager {
   private accountPcs = new Map<string, HeldAccountPc>();
   /** the random tickets only the asking window gets, each good for one comparison of the key it names */
   private accountPcTickets = new Map<string, HeldAccountPc>();
+  private readonly openingWindowPcs = new Map<string, { readonly abort: AbortController; readonly opened: Promise<Machine> }>();
+  private readonly windowChallenges = new Map<string, { readonly challenge: WindowChallenge; answer(signature: string): void }>();
+  private windowSigner?: WindowSigner;
+  private cancelWindowExpiry?: () => void;
   private serverId?: () => string | undefined;
   private readonly tailnet: TailnetPcs;
   private readonly sshCandidateOptions: SshCandidatesOptions;
@@ -896,7 +916,7 @@ export class MachineManager {
   /** relay-pcs.json and address-pcs.json: PCs a release from before them would refuse in machines.json */
   private persistApart(kind: "relay" | "address"): void {
     const path = kind === "relay" ? this.relayStatePath : this.addressStatePath;
-    const pcs: StoredMachine[] = [...this.machines.values()].map(({ machine }) => machine).filter((m) => !m.herdr_profile_id && m.kind === kind)
+    const pcs: StoredMachine[] = [...this.machines.values()].map(({ machine }) => machine).filter((m) => !m.herdr_profile_id && !m.own_window_drives && m.kind === kind)
       .map((m) => m.kind === "relay" ? { id: m.id, name: m.name, kind: "relay", relay: m.relay!, enabled: m.enabled, snapshot: m.snapshot }
         : { id: m.id, name: m.name, kind: "address", address: m.address!, enabled: m.enabled, snapshot: m.snapshot });
     const text = JSON.stringify(pcs);
@@ -1050,9 +1070,10 @@ export class MachineManager {
     this.emit();
     if (ended) queueMicrotask(() => this.nextOwn());
   }
-  updateAll(): PcUpdateAll {
+  updateAll(ownWindow = false): PcUpdateAll {
     const result: PcUpdateAll = { started: [], queued: [], skipped: [] };
     for (const runtime of this.machines.values()) {
+      if (!ownWindow && runtime.machine.own_window_drives) continue;
       const id = runtime.machine.id;
       const offer = this.updateOffer(runtime);
       if (!offer) continue;
@@ -2185,6 +2206,7 @@ export class MachineManager {
     const runtime = this.machines.get(id);
     return runtime?.machine.enabled && runtime.machine.state === "connected" ? runtime.endpoint : undefined;
   }
+  ownWindowDrives(id: string): boolean { return this.machines.get(id)?.machine.own_window_drives === true; }
   trackTerminal(id: string, close: () => void): () => void {
     const runtime = this.machines.get(id);
     runtime?.terminals.add(close);
@@ -2315,6 +2337,9 @@ export class MachineManager {
       onLost: (error) => this.lost(runtime, generation, error),
       onMoved: () => this.moved(runtime, generation),
       probes: runtime.routeProbes ??= newRouteProbes(),
+      ...(runtime.windowKey && runtime.abort ? { windowAuth: { signal: runtime.abort.signal,
+        sign: (nonce, serverId, signal) => this.requestWindowSignature(nonce, serverId, signal),
+      } } : {}),
     };
   }
   private moved(runtime: Runtime, generation: number): void {
@@ -2388,13 +2413,18 @@ export class MachineManager {
     }
     if (runtime.machine.kind === "relay") {
       try {
-        let key: RelayPcKey;
+        let key: RelayPcKey | WindowRelayPcKey;
         const wanted = () => !this.stopped && runtime.generation === generation && this.machines.get(runtime.machine.id) === runtime;
-        try { key = await RelayPcKey.load(this.relayKeyPath(runtime.machine.id), wanted); }
-        catch (error) {
-          const lostForGood = (error as NodeJS.ErrnoException).code === "ENOENT" || !("code" in (error as object));
-          if (!lostForGood) throw error;
-          throw new RelayPcRefused("This PC's relay key could not be read. Remove it and add it again with a new pairing link.", { cause: error });
+        if (runtime.windowKey) {
+          key = runtime.windowKey;
+          runtime.abort = new AbortController();
+        } else {
+          try { key = await RelayPcKey.load(this.relayKeyPath(runtime.machine.id), wanted); }
+          catch (error) {
+            const lostForGood = (error as NodeJS.ErrnoException).code === "ENOENT" || !("code" in (error as object));
+            if (!lostForGood) throw error;
+            throw new RelayPcRefused("This PC's relay key could not be read. Remove it and add it again with a new pairing link.", { cause: error });
+          }
         }
         if (generation !== runtime.generation || this.stopped) return;
         delete runtime.machine.herdr;
@@ -2584,6 +2614,9 @@ export class MachineManager {
     if (!runtime) throw new Error("PC not found");
     if (runtime.machine.herdr_profile_id) throw new Error("Remove this machine in herdr");
     if (runtime.machine.kind === "hc") throw new Error(HC_MACHINE_MANAGED);
+    if (runtime.machine.own_window_drives) {
+      this.dropWindowPc(runtime); this.emit(); return;
+    }
     runtime.machine.enabled = false; this.disconnect(runtime);
     for (const [jobId, job] of this.jobs) if (job.public.machine_id === id) this.cancelJob(jobId);
     this.dropUpdate(runtime);
@@ -2697,6 +2730,122 @@ export class MachineManager {
     if (derived !== offer.server_id) throw new AccountPcError("invalid", "That PC's ID is not the one its key gives. Nothing was added.");
     const name = typeof fields.name === "string" && fields.name.trim() !== "" ? fields.name.trim().slice(0, 64) : "PC";
     return { offer: { ...offer, name }, name };
+  }
+
+  watchWindowSigns(signer: WindowSigner): () => void {
+    const previous = this.windowSigner;
+    this.windowSigner = signer;
+    this.cancelWindowExpiry?.();
+    this.cancelWindowExpiry = undefined;
+    previous?.close();
+    for (const { challenge } of this.windowChallenges.values()) signer.send(challenge);
+    return () => {
+      if (this.windowSigner !== signer) return;
+      this.windowSigner = undefined;
+      this.expireWindowPcs();
+    };
+  }
+
+  answerWindowSign(id: string, signature: string): boolean {
+    const pending = this.windowChallenges.get(id);
+    if (!pending) return false;
+    pending.answer(signature);
+    return true;
+  }
+
+  private requestWindowSignature(nonce: Uint8Array, serverId: string, signal: AbortSignal): Promise<string> {
+    signal.throwIfAborted();
+    const id = randomUUID();
+    const answer = Promise.withResolvers<string>();
+    const challenge = { id, server_id: serverId, nonce: base64url(nonce) };
+    const cancelTimer = relayClock.setTimeout(() => finish(() => answer.reject(new WindowSignatureTimeout())), WINDOW_SIGNATURE_MS);
+    const abort = (): void => finish(() => answer.reject(signal.reason));
+    const finish = (settle: () => void): void => {
+      this.windowChallenges.delete(id);
+      cancelTimer();
+      signal.removeEventListener("abort", abort);
+      settle();
+    };
+    this.windowChallenges.set(id, { challenge, answer: (signature) => finish(() => answer.resolve(signature)) });
+    signal.addEventListener("abort", abort, { once: true });
+    this.windowSigner?.send(challenge);
+    return answer.promise;
+  }
+
+  private expireWindowPcs(): void {
+    if (this.stopped || this.windowSigner || this.cancelWindowExpiry) return;
+    this.cancelWindowExpiry = relayClock.setTimeout(() => {
+      this.cancelWindowExpiry = undefined;
+      for (const { abort } of this.openingWindowPcs.values()) abort.abort();
+      this.openingWindowPcs.clear();
+      let changed = false;
+      for (const runtime of this.machines.values()) if (runtime.machine.own_window_drives) {
+        this.dropWindowPc(runtime);
+        changed = true;
+      }
+      if (changed) this.emit();
+    }, WINDOW_PC_GRACE_MS);
+  }
+
+  private dropWindowPc(runtime: Runtime): void {
+    const id = runtime.machine.id;
+    const serverId = pcServerId(runtime.machine);
+    if (serverId !== undefined) {
+      this.openingWindowPcs.get(serverId)?.abort.abort();
+      this.openingWindowPcs.delete(serverId);
+    }
+    runtime.machine.enabled = false;
+    this.dropUpdate(runtime);
+    this.disconnect(runtime);
+    this.machines.delete(id); this.agentChanges.forget(id); this.sourceStarts.delete(id);
+  }
+
+  async openAccountPc(pc: unknown, publicKey: unknown): Promise<Machine> {
+    if (this.stopped) throw new WindowPcError("machine_unavailable", "Server stopping");
+    const { offer, name } = this.accountPcOffer(pc);
+    const serverId = offer.server_id;
+    const opening = this.openingWindowPcs.get(serverId);
+    if (opening) return opening.opened;
+    const existing = [...this.machines.values()].find(({ machine }) => pcServerId(machine) === serverId)?.machine;
+    if (existing?.own_window_drives) return existing;
+    if (existing || serverId === this.serverId?.()) throw new WindowPcError("already_listed", "That PC is already listed.");
+    if (typeof publicKey !== "string" || !/^[A-Za-z0-9_-]{122}$/.test(publicKey)) throw new WindowPcError("invalid_body", "Expected the window's public sign-in key.");
+    const hints = pc && typeof pc === "object" && "direct" in pc && Array.isArray(pc.direct) ? pc.direct : [];
+    const direct = hints.slice(0, MAX_DIRECT_CARRIERS).filter((route): route is string => typeof route === "string" && serverDialable(route));
+    const abort = new AbortController();
+    const opened = (async () => {
+      let key: WindowRelayPcKey;
+      try { key = await WindowRelayPcKey.open(offer, publicKey, direct); }
+      catch { throw new WindowPcError("invalid_body", "Expected the window's public sign-in key."); }
+      const runtime = this.runtime({
+        id: randomUUID(), name, kind: "relay", relay: { server_id: serverId, relay: offer.relay },
+        enabled: true, state: "connecting", error: null, snapshot: null, view_only: true, own_window_drives: true,
+      });
+      runtime.windowKey = key;
+      runtime.abort = abort;
+      let tunnel: RelayPcTunnel;
+      try { tunnel = await openRelayPcTunnel(offer, key, this.tunnelOptions(runtime, runtime.generation)); }
+      catch (error) {
+        if (error instanceof WindowSignatureTimeout && !abort.signal.aborted) {
+          const machine = await this.adoptRelayPc(runtime, undefined);
+          this.lost(runtime, runtime.generation, error);
+          return machine;
+        }
+        throw new WindowPcError("machine_unavailable", error instanceof Error ? error.message : "That PC could not be reached.");
+      }
+      if (abort.signal.aborted) {
+        tunnel.close();
+        throw new WindowPcError("machine_unavailable", "The desktop window disconnected.");
+      }
+      const machine = await this.adoptRelayPc(runtime, tunnel);
+      if (this.machines.get(machine.id) !== runtime) throw new WindowPcError("machine_unavailable", "The desktop window disconnected.");
+      return machine;
+    })().finally(() => {
+      if (this.openingWindowPcs.get(serverId)?.abort === abort) this.openingWindowPcs.delete(serverId);
+    });
+    this.openingWindowPcs.set(serverId, { abort, opened });
+    this.expireWindowPcs();
+    return opened;
   }
 
   async checkAccountPcs(pcs: unknown): Promise<{ server_id: string; state: VouchedSupport }[]> {
@@ -2835,30 +2984,36 @@ export class MachineManager {
     return this.adoptRelayPc(runtime, tunnel, keyPath);
   }
 
-  private async adoptRelayPc(runtime: Runtime, tunnel: RelayPcTunnel, keyPath: string): Promise<Machine> {
+  private async adoptRelayPc(runtime: Runtime, tunnel: RelayPcTunnel | undefined, keyPath?: string): Promise<Machine> {
     const { id, relay } = runtime.machine;
     const serverId = relay!.server_id;
     const generation = runtime.generation;
-    if (this.stopped || [...this.machines.values()].some(({ machine }) => machine.relay?.server_id === serverId)) {
-      tunnel.close();
-      removeRelayPcKey(keyPath);
+    const listed = [...this.machines.values()].some(({ machine }) => keyPath === undefined ? pcServerId(machine) === serverId : machine.relay?.server_id === serverId);
+    if (this.stopped || listed) {
+      tunnel?.close();
+      if (keyPath !== undefined) removeRelayPcKey(keyPath);
+      else throw new WindowPcError(listed ? "already_listed" : "machine_unavailable", listed ? "That PC is already listed." : "Server stopping");
       throw new Error(this.stopped ? "Server stopping" : "That PC is already added.");
     }
-    runtime.tunnel = tunnel; runtime.endpoint = tunnel.endpoint;
+    runtime.tunnel = tunnel; runtime.endpoint = tunnel?.endpoint;
     this.machines.set(id, runtime);
     // the PC is added only once its registration is on disk: a save that fails leaves no PC, connection or key behind
-    try { this.persist("relay"); } catch (error) {
+    if (keyPath !== undefined) try { this.persist("relay"); } catch (error) {
       this.machines.delete(id);
       runtime.machine.enabled = false; this.disconnect(runtime);
       removeRelayPcKey(keyPath);
       throw new Error(`This PC could not be saved (${error instanceof Error ? error.message : String(error)}). That PC already lists it under Phone & devices as ${relayPcLabel()}: revoke it there.`, { cause: error });
     }
     this.emit();
-    try { await this.observe(runtime); this.emit(); } catch (e) { this.lost(runtime, generation, e); }
+    if (tunnel) try { await this.observe(runtime); this.emit(); } catch (e) { this.lost(runtime, generation, e); }
     return runtime.machine;
   }
   async stop(): Promise<void> {
     this.stopped = true; this.agentChanges.flush(); clearTimeout(this.discoveryTimer); clearTimeout(this.hcTimer); clearInterval(this.localTimer); clearTimeout(this.saveTimer);
+    this.windowSigner?.close();
+    this.cancelWindowExpiry?.();
+    for (const { abort } of this.openingWindowPcs.values()) abort.abort();
+    this.openingWindowPcs.clear();
     for (const id of this.jobs.keys()) this.cancelJob(id);
     this.installer.stop();
     for (const runtime of this.machines.values()) { runtime.ownJob?.abort.abort(); this.disconnect(runtime); }
@@ -2910,7 +3065,7 @@ export function accountPcFailure(error: unknown, { shown, aborted }: { shown: bo
 
 /** A PC that admitted this one only to watch says so, so no device here is offered writes that PC refuses. */
 function viewOnlyFrom(machine: Machine, tunnel: RelayPcTunnel): void {
-  if (tunnel.role === "watch") machine.view_only = true; else delete machine.view_only;
+  if (tunnel.role === "watch" || machine.own_window_drives) machine.view_only = true; else delete machine.view_only;
 }
 
 function routeFrom(machine: Machine, tunnel: RelayPcTunnel): void {

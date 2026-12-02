@@ -1,17 +1,18 @@
 /**
- * The desktop app's own way to the account's other PCs (docs/account.md, "The desktop app"): its window signs in to
- * each with the key its own sign-in registered (signInKey.ts), on that PC's page of the app's server (shellMode.ts
- * desktopShellPage), as app.ovis.sh does, so no PC has to add it for the window (useAccountPcs.ts). The rows are the
- * account's PCs this key may open by itself (pcPick.ts accountOpenablePcs), each checked through the relay as the hosted
- * app checks its PCs, when the list is read: as the sidebar mounts, on a sign-in, and when the window comes back, a PC
- * at most once a minute unless the person asks again. A sign-in with no key of its own (made before the app registered
- * keys: the service takes one only within ten minutes of a sign-in) is told once to sign in again (`signInAgain`).
+ * The desktop app asks its server to open the account's PCs this window's key may open by itself. The server carries
+ * those connections, but only the window holds the key and signs their AUTH challenges. PCs the server did not add
+ * keep their own-page links.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { sign } from "../../../shared/relay-device.ts";
+import { fromBase64Url } from "../../../shared/relay-pair-sas.ts";
+import { accountPcSigns, answerAccountPcSign, ApiError, openAccountPc } from "../api.ts";
 import type { PcStatus, ProbeTarget } from "../relay/pcStatus.ts";
 import type { RelayDevice } from "../relay/device.ts";
 import { thisDeviceLabel } from "../phone.ts";
+import { backoffDelay } from "../ws.ts";
+import { accountDevice } from "./accountDevice.ts";
 import { myPcs } from "./myPcs.ts";
 import { AccountServiceError, indexedAccountService, SIGN_IN_AGAIN_CODES, type AccountService } from "./service.ts";
 import { signInKey } from "./signInKey.ts";
@@ -19,6 +20,7 @@ import { ACCOUNT_SESSION_EVENT, indexedAccountStore, type AccountSession, type A
 
 /** A PC is checked again at most this often by a read; Check again asks at once. */
 const RECHECK_MS = 60_000;
+const REQUEST_MS = 10_000;
 
 export interface KeyPcsDeps {
   readonly service: AccountService;
@@ -32,7 +34,7 @@ export type KeyPcsRead =
   | { readonly kind: "signed-out" }
   /** the sign-in has no key of its own, and the service would not take one now */
   | { readonly kind: "no-key"; readonly session: AccountSession }
-  | { readonly kind: "listed"; readonly pcs: readonly ProbeTarget[] };
+  | { readonly kind: "listed"; readonly pcs: readonly ProbeTarget[]; readonly publicKey?: string };
 
 /** The sign-ins whose key the service refused in this page: refused once, not asked on every read. */
 const refused = new Set<string>();
@@ -40,16 +42,16 @@ const refused = new Set<string>();
 export async function readKeyPcs(deps: Omit<KeyPcsDeps, "check">, label: string): Promise<KeyPcsRead> {
   const session = await deps.service.session();
   if (session === undefined || session.sign_in_id === undefined) return { kind: "signed-out" };
-  const kept = await deps.store.get("signin_key");
-  const registered = kept !== undefined && kept.account === session.account && kept.sign_in_id === session.sign_in_id && kept.no !== null;
-  if (!registered) {
+  let key = await deps.store.get("signin_key");
+  if (key === undefined || key.account !== session.account || key.sign_in_id !== session.sign_in_id || key.no === null) {
     const signIn = `${session.account} ${session.sign_in_id}`;
     if (refused.has(signIn)) return { kind: "no-key", session };
     // only a refusal a sign-in again answers ends here; any other failure (a service that could not be reached or
     // answered 5xx or 429, a sign-in that ended meanwhile) throws, and the next read asks again
     try {
       // a service without device keys yet (G5): nothing to open by key, and signing in again would not change that
-      if (await signInKey(deps.store, deps.service, session, label) === null) return { kind: "listed", pcs: [] };
+      key = (await signInKey(deps.store, deps.service, session, label)) ?? undefined;
+      if (key === undefined) return { kind: "listed", pcs: [] };
     } catch (error) {
       if (!(error instanceof AccountServiceError && SIGN_IN_AGAIN_CODES.includes(error.code))) throw error;
       refused.add(signIn);
@@ -58,7 +60,7 @@ export async function readKeyPcs(deps: Omit<KeyPcsDeps, "check">, label: string)
   }
   const [listed, devices] = await Promise.all([deps.service.forSignIn(session).listPcs(), deps.devices()]);
   const now = Date.now();
-  return { kind: "listed", pcs: deps.openable(myPcs(listed, devices, { now, account: session.account, registered: true }), { account: session.account, devices, now }) };
+  return { kind: "listed", publicKey: key.key.public_spki, pcs: deps.openable(myPcs(listed, devices, { now, account: session.account, registered: true }), { account: session.account, devices, now }) };
 }
 
 const loadDeps = async (): Promise<KeyPcsDeps> => {
@@ -77,16 +79,18 @@ export interface DesktopKeyPcs {
   readonly signInAgain: AccountSession | null;
 }
 
-/** `on`: the desktop app's window, driving; `shown`: the list is in sight, so its checks may run. */
-export function useDesktopKeyPcs(on: boolean, shown: boolean, load: () => Promise<KeyPcsDeps> = loadDeps): DesktopKeyPcs {
+/** `links`: a fallback page can list other PCs but cannot open them on its server. `shown` only gates probes. */
+export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: () => Promise<KeyPcsDeps> = loadDeps): DesktopKeyPcs {
   const [targets, setTargets] = useState<readonly ProbeTarget[]>([]);
+  const [publicKey, setPublicKey] = useState<string | undefined>(undefined);
   const [signInAgain, setSignInAgain] = useState<AccountSession | null>(null);
   const [status, setStatus] = useState<ReadonlyMap<string, PcStatus>>(new Map());
   const [reads, setReads] = useState(0);
   const deps = useRef<KeyPcsDeps | null>(null);
+  const readKey = useRef<string | undefined>(undefined);
   const checkedAt = useRef(new Map<string, number>());
   // each PC's latest check: an earlier one that ends later says nothing over it
-  const latest = useRef(new Map<string, number>());
+  const latest = useRef(new Map<string, symbol>());
   const visible = useRef(shown);
   visible.current = shown;
 
@@ -94,7 +98,7 @@ export function useDesktopKeyPcs(on: boolean, shown: boolean, load: () => Promis
     const now = Date.now();
     if (deps.current === null || (!force && now - (checkedAt.current.get(pc.server_id) ?? -Infinity) < RECHECK_MS)) return;
     checkedAt.current.set(pc.server_id, now);
-    const asked = (latest.current.get(pc.server_id) ?? 0) + 1;
+    const asked = Symbol();
     latest.current.set(pc.server_id, asked);
     setStatus((current) => {
       const before = current.get(pc.server_id);
@@ -130,9 +134,17 @@ export function useDesktopKeyPcs(on: boolean, shown: boolean, load: () => Promis
     if (!on) return;
     let live = true;
     void load().then(async (loaded) => {
-      deps.current = loaded;
       const read = await readKeyPcs(loaded, thisDeviceLabel());
       if (!live) return;
+      deps.current = loaded;
+      const next = read.kind === "listed" ? read.publicKey : undefined;
+      if (readKey.current !== next) {
+        readKey.current = next;
+        latest.current.clear();
+        checkedAt.current.clear();
+        setStatus(new Map());
+        setPublicKey(next);
+      }
       setSignInAgain(read.kind === "no-key" ? read.session : null);
       setTargets(read.kind === "listed" ? read.pcs : []);
     }).catch((error: unknown) => {
@@ -143,8 +155,76 @@ export function useDesktopKeyPcs(on: boolean, shown: boolean, load: () => Promis
   }, [on, reads, load]);
 
   useEffect(() => {
-    if (shown) for (const pc of targets) check(pc, false);
-  }, [targets, shown]);
+    if (on && shown) for (const pc of targets) check(pc, false);
+  }, [on, targets, shown]);
+
+  const findings = useRef({ targets, status });
+  const offerAnswered = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    findings.current = { targets, status };
+    offerAnswered.current?.();
+  }, [targets, status]);
+  useEffect(() => {
+    const store = deps.current?.store;
+    if (on !== true || publicKey === undefined || store === undefined) return;
+    const lifetime = new AbortController();
+    const previouslyOffered = new Set<string>();
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let retries = 0;
+    const connect = async () => {
+      const connection = new AbortController();
+      const signal = AbortSignal.any([lifetime.signal, connection.signal]);
+      const offered = new Set<string>();
+      const requestSignal = () => AbortSignal.any([signal, AbortSignal.timeout(REQUEST_MS)]);
+      try {
+        for await (const line of accountPcSigns(signal)) {
+          if (signal.aborted) return;
+          if ("ready" in line) {
+            // Send opens independently: a server can ask for a signature while answering an open.
+            offerAnswered.current = () => {
+              for (const pc of findings.current.targets) {
+                const now = findings.current.status.get(pc.server_id);
+                const found = now?.kind === "checking" ? now.previous : now;
+                if (offered.has(pc.server_id) || (found?.kind !== "answered" && !previouslyOffered.has(pc.server_id))) continue;
+                offered.add(pc.server_id);
+                previouslyOffered.add(pc.server_id);
+                void openAccountPc(pc, publicKey, requestSignal()).catch(() => {
+                  // The roster alone replaces a link. A refusal or failed request leaves the link in place.
+                });
+              }
+            };
+            offerAnswered.current();
+            continue;
+          }
+          const pc = findings.current.targets.find((target) => target.server_id === line.server_id);
+          if (pc === undefined || !offered.has(line.server_id)) continue;
+          void (async () => {
+            // A sign-in may end before its directory refresh lands. Never sign with its old key then.
+            const [current, session] = await Promise.all([store.get("signin_key"), store.get("session")]);
+            if (signal.aborted || current?.no == null || current.key.public_spki !== publicKey
+              || session?.account !== current.account || session.sign_in_id !== current.sign_in_id) return;
+            const signature = await sign(accountDevice({ v: 1, ...pc }, current.key), fromBase64Url(line.nonce), line.server_id);
+            if (!signal.aborted) await answerAccountPcSign(line.id, signature, requestSignal());
+          })().catch(() => {
+            // An expired or unsignable challenge fails its admission, not the whole stream.
+          });
+        }
+      } catch (error) {
+        // An older host or a window this host refuses still has the own-page links.
+        if (error instanceof ApiError && (error.status === 403 || error.status === 404)) return;
+      } finally {
+        connection.abort();
+        if (!lifetime.signal.aborted) offerAnswered.current = null;
+      }
+      if (!lifetime.signal.aborted) retry = setTimeout(() => { void connect(); }, backoffDelay(retries++));
+    };
+    void connect();
+    return () => {
+      lifetime.abort();
+      clearTimeout(retry);
+      offerAnswered.current = null;
+    };
+  }, [on, publicKey]);
 
   const pcs = useMemo(() => targets.map((pc) => ({ server_id: pc.server_id, name: pc.name ?? null })), [targets]);
   return {

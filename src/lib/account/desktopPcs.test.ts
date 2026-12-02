@@ -1,6 +1,12 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
+import { act, createElement } from "react";
 import { FakeAccountService, WEB_REDIRECT } from "../../../shared/account-service-fake.ts";
-import { readKeyPcs, type KeyPcsDeps } from "./desktopPcs.ts";
+import { base64url } from "../../../shared/relay-device.ts";
+import { fromBase64Url } from "../../../shared/relay-pair-sas.ts";
+import { ShellPcs } from "../../components/ShellPcs.tsx";
+import { openPage } from "../page.fixture.ts";
+import { SettingsProvider } from "../settings.ts";
+import { readKeyPcs, useDesktopKeyPcs, type KeyPcsDeps } from "./desktopPcs.ts";
 import { AccountService } from "./service.ts";
 import { beginSignIn, finishSignIn, signInReturn } from "./signin.ts";
 import { memoryAccountStore, memoryLock, type AccountStore } from "./store.ts";
@@ -43,7 +49,7 @@ async function desktopSignedIn(subject: string, answer: "fresh" | "stale" | "unr
 describe("the desktop app's own key to the account's PCs", () => {
   it("registers this sign-in's key under the app's name, then reads the PCs that key opens", async () => {
     const { deps, registered, openable, store } = await desktopSignedIn("desk-fresh", "fresh");
-    expect(await readKeyPcs(deps, "Ovis Desktop (Mac)")).toEqual({ kind: "listed", pcs: [] });
+    expect(await readKeyPcs(deps, "Ovis Desktop (Mac)")).toMatchObject({ kind: "listed", pcs: [] });
     expect(registered).toEqual(["Ovis Desktop (Mac)"]);
     expect((await store.get("signin_key"))?.no).toBe(4);
     expect(openable).toHaveLength(1);
@@ -64,7 +70,7 @@ describe("the desktop app's own key to the account's PCs", () => {
   it.each([["could not be reached", "unreachable"], ["answered 500", "failing"]] as const)("a service that %s is asked again on the next read, and no sign-in again is offered for it", async (_said, answer) => {
     const { deps, registered } = await desktopSignedIn(`desk-${answer}`, answer);
     await expect(readKeyPcs(deps, "Ovis Desktop (Mac)")).rejects.toThrow();
-    expect(await readKeyPcs(deps, "Ovis Desktop (Mac)")).toEqual({ kind: "listed", pcs: [] });
+    expect(await readKeyPcs(deps, "Ovis Desktop (Mac)")).toMatchObject({ kind: "listed", pcs: [] });
     expect(registered.at(-1)).toBe("Ovis Desktop (Mac)");
   });
 
@@ -78,5 +84,119 @@ describe("the desktop app's own key to the account's PCs", () => {
     await deps.store.set("session", undefined);
     expect(await readKeyPcs(deps, "Ovis Desktop (Mac)")).toEqual({ kind: "signed-out" });
     expect(registered).toEqual([]);
+  });
+});
+
+const office = { server_id: "b".repeat(32), server_public_key: "pinned-key", relay: "wss://relay.example", name: "Office" };
+const relayApi = "/api/machines/relay/account";
+
+async function withDesktopLink(answer: (path: string, init: RequestInit | undefined) => Response, run: (fixture: {
+  readonly store: AccountStore;
+  readonly page: ReturnType<typeof openPage>;
+  readonly checked: ReturnType<typeof Promise.withResolvers<Awaited<ReturnType<KeyPcsDeps["check"]>>>>;
+}) => Promise<void>) {
+  const { deps, store } = await desktopSignedIn("desk-driving", "fresh");
+  const page = openPage();
+  const checked = Promise.withResolvers<Awaited<ReturnType<KeyPcsDeps["check"]>>>();
+  const load = async (): Promise<KeyPcsDeps> => ({ ...deps, openable: () => [office], check: () => checked.promise });
+  const fetched = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: RequestInfo | URL, init?: RequestInit) =>
+    answer(String(input), init), { preconnect: globalThis.fetch.preconnect }));
+  function Probe() {
+    return createElement(ShellPcs, useDesktopKeyPcs(true, true, load));
+  }
+  try {
+    await page.render(createElement(SettingsProvider, null, createElement(Probe)));
+    await run({ store, page, checked });
+  } finally {
+    await page.close();
+    fetched.mockRestore();
+  }
+}
+
+function signs(lines: (tell: (line: object) => void) => void): Response {
+  return new Response(new ReadableStream<Uint8Array>({
+    start: (controller) => lines((line) => controller.enqueue(new TextEncoder().encode(`${JSON.stringify(line)}\n`))),
+  }), { headers: { "content-type": "application/x-ndjson" } });
+}
+
+const answered = { kind: "answered", route: "relay", rttMs: 1 } as const;
+
+it("opens an answered PC on the window's server, and opens it again after the signs stream reconnects", async () => {
+  const first = Promise.withResolvers<unknown>();
+  const reopened = Promise.withResolvers<unknown>();
+  const requests: unknown[] = [];
+  let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let streamCount = 0;
+  await withDesktopLink((path, init) => {
+    if (path === `${relayApi}/signs`) {
+      streamCount++;
+      return new Response(new ReadableStream<Uint8Array>({ start(controller) {
+        stream = controller;
+        controller.enqueue(new TextEncoder().encode('{"ready":true}\n'));
+      } }));
+    }
+    if (path === `${relayApi}/open` && init?.method === "POST") {
+      const body: unknown = JSON.parse(String(init.body));
+      requests.push(body);
+      (streamCount === 1 ? first : reopened).resolve(body);
+      return Response.json({ machine: { id: "account-office" } });
+    }
+    return new Response(null, { status: 404 });
+  }, async ({ checked, store }) => {
+    expect(requests).toEqual([]);
+    await act(async () => { checked.resolve(answered); });
+    const key = await store.get("signin_key");
+    expect(key?.key.public_spki).toBeDefined();
+    const expected = { pc: office, public_key: key?.key.public_spki };
+    expect(await first.promise).toEqual(expected);
+    stream?.close();
+    expect(await reopened.promise).toEqual(expected);
+    expect(requests).toEqual([expected, expected]);
+  });
+});
+
+it("answers a signs-stream challenge with a signature made by the sign-in key", async () => {
+  const id = "relay-auth-1", nonce = new Uint8Array(32).fill(9);
+  const reply = Promise.withResolvers<{ id: string; signature: string }>();
+  let tell: ((line: object) => void) | undefined;
+  await withDesktopLink((path, init) => {
+    if (path === `${relayApi}/signs`) return signs((send) => { tell = send; send({ ready: true }); });
+    if (path === `${relayApi}/open`) {
+      tell?.({ id, server_id: office.server_id, nonce: base64url(nonce) });
+      return Response.json({ machine: { id: "account-office" } });
+    }
+    if (path === `${relayApi}/sign` && init?.method === "POST") {
+      reply.resolve(JSON.parse(String(init.body)));
+      return new Response(null, { status: 204 });
+    }
+    return new Response(null, { status: 404 });
+  }, async ({ checked, store }) => {
+    await act(async () => { checked.resolve(answered); });
+    const signed = await reply.promise;
+    const key = await store.get("signin_key");
+    if (key === undefined) throw new Error("Expected the registered sign-in key");
+    const algorithm = { name: "ECDSA", namedCurve: "P-256", hash: "SHA-256" };
+    const spki = await crypto.subtle.importKey("spki", Uint8Array.from(fromBase64Url(key.key.public_spki)), algorithm, false, ["verify"]);
+    const message = new TextEncoder().encode(`ovis-relay-auth/1${"\t".repeat(32)}${office.server_id}`);
+    expect(signed.id).toBe(id);
+    expect(await crypto.subtle.verify(algorithm, spki, Uint8Array.from(fromBase64Url(signed.signature)), message)).toBe(true);
+  });
+});
+
+it("keeps the own-page link when the server refuses to open an answered PC", async () => {
+  const refused = Promise.withResolvers<void>();
+  await withDesktopLink((path) => {
+    if (path === `${relayApi}/signs`) return signs((tell) => tell({ ready: true }));
+    if (path === `${relayApi}/open`) {
+      refused.resolve();
+      return Response.json({ error: { code: "already_listed", message: "PC already listed" } }, { status: 409 });
+    }
+    return new Response(null, { status: 404 });
+  }, async ({ page, checked }) => {
+    await act(async () => { checked.resolve(answered); });
+    await refused.promise;
+    const link = page.one(`a[href="/s/${office.server_id}/"]`);
+    expect(link.textContent).toBe("Office");
+    expect(link.closest("li")?.getAttribute("data-pc-state")).toBe("on");
   });
 });
