@@ -1257,7 +1257,7 @@ export const readers: readonly DialogReader[] = [
     id: "claude-confirm", agents: ["claude"], priority: 40,
     reread: "before-commit", list: "none",
     parse: (screen) => {
-      const parsed = parseClaudeModelSwitch(screen) ?? parseClaudeConfirm(screen);
+      const parsed = parseClaudeModelSwitch(screen, (lines) => withoutClaudeTasks(lines)) ?? parseClaudeConfirm(screen);
       return parsed?.responder === "claude-confirm" ? parsed : null;
     },
   },
