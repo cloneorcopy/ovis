@@ -1,5 +1,5 @@
 import { dirname, join } from "node:path";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { realpathSync } from "node:fs";
 import { dlopen } from "bun:ffi";
 import { COMPILED, entryCommand, ROOT } from "./entries.ts";
@@ -17,9 +17,9 @@ import { fileURLToPath } from "node:url";
 const path = fileURLToPath(new URL("./launch.json", import.meta.url));
 const launch = JSON.parse(readFileSync(path, "utf8"));
 rmSync(dirname(path), { recursive: true, force: true });
-const log = launch.log === null ? "ignore" : openSync(launch.log, "a");
-const child = Bun.spawn([launch.exe, ...launch.args], { cwd: launch.cwd, env: launch.env, stdin: "ignore", stdout: log, stderr: log, windowsHide: true });
-if (typeof log === "number") closeSync(log);
+const log = openSync(launch.log, "a");
+const child = Bun.spawn([launch.exe, ...launch.args], { cwd: launch.cwd, env: launch.env ?? { ...process.env, ...launch.overlay }, stdin: "ignore", stdout: log, stderr: log, windowsHide: true });
+closeSync(log);
 process.exit(await child.exited);
 `;
 
@@ -126,17 +126,16 @@ export function launcherAction(compiled = COMPILED): { bun: string; prefix?: str
 }
 
 /** A launch-only task escapes the bridge job without taking herdr into Session 0. */
-export function startInteractiveWindowsHerdr(exe: string, args: string[], log: string): Promise<"started" | "waiting_login"> {
-  return startInteractive({ exe, args, env: process.env }, log);
-}
-
-type WindowsLaunch = { readonly exe: string; readonly args: string[]; readonly env: NodeJS.ProcessEnv };
-
-async function startInteractive(command: WindowsLaunch, log: string | null): Promise<"started" | "waiting_login"> {
+/**
+ * `environment`: the one the program starts with (this process's by default), or `{ overlay }`, the signed-in user's
+ * own environment as the task gets it from Windows with only these variables set over it.
+ */
+export async function startInteractiveWindowsHerdr(exe: string, args: string[], log: string,
+  environment: { env: NodeJS.ProcessEnv } | { overlay: Record<string, string> } = { env: process.env }): Promise<"started" | "waiting_login"> {
   // PowerShell's .NET writes can reject the legacy registry junction as an untrusted mount point.
-  const directory = realpathSync(log === null ? tmpdir() : dirname(log));
+  const directory = realpathSync(dirname(log));
   const child = Bun.spawn(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(interactiveScript, "utf16le").toString("base64")], { stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true });
-  child.stdin.write(JSON.stringify({ ...command, log, directory, cwd: homedir(), ...launcherAction(), launcher: desktopLauncher, hiddenLauncher }));
+  child.stdin.write(JSON.stringify({ exe, args, log, directory, cwd: homedir(), env: null, overlay: {}, ...environment, ...launcherAction(), launcher: desktopLauncher, hiddenLauncher }));
   child.stdin.end();
   const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   if (code !== 0) throw new Error(`herdr could not be started in the Windows desktop session: ${stderr.trim()}`);
@@ -145,44 +144,31 @@ async function startInteractive(command: WindowsLaunch, log: string | null): Pro
   return "started";
 }
 
-/** WMI keeps existing headless hosts independent of the bridge's kill-on-close job. */
-export async function startHeadlessWindowsHerdr(exe: string, args: string[], log: string): Promise<void> {
-  for (const value of [exe, ...args, log]) if (/["\r\n\0]/.test(value)) throw new Error(`Invalid characters in ${value}`);
-  await startThroughWmi(`cmd.exe /d /c ""${exe}" ${args.join(" ")} >> "${log}" 2>&1"`, process.env);
-}
-
-/** The core, like herdr, owns the terminals and must not be started inside Ovis's process tree or job. */
-export async function startIndependentWindowsCore(exe: string, env: NodeJS.ProcessEnv): Promise<void> {
+/** This process's Windows session: 0 is the services' own, with no desktop to start a program in. */
+export function windowsSessionId(): number {
   const kernel = dlopen("kernel32.dll", { ProcessIdToSessionId: { args: ["u32", "ptr"], returns: "i32" } });
   const session = new Uint32Array(1);
   try {
-    if (!kernel.symbols.ProcessIdToSessionId(process.pid, session)) throw new Error("Windows could not identify Ovis's desktop session");
+    if (!kernel.symbols.ProcessIdToSessionId(process.pid, session)) throw new Error("Windows could not tell this process's session");
   } finally { kernel.close(); }
-  if (session[0] === 0) {
-    if (/["\r\n\0]/.test(exe)) throw new Error("Invalid characters in the herdr-core executable path");
-    // No cmd.exe: a percent sign in the checked path is literal. Also leave WMI's own job
-    // and keep Unicode in the environment that the core hands to its terminals.
-    const flags = 0x01000000 | 0x400; // CREATE_BREAKAWAY_FROM_JOB | CREATE_UNICODE_ENVIRONMENT
-    await startThroughWmi(`"${exe}" server start`, env, flags);
-  } else if (await startInteractive({ exe, args: ["server", "start"], env }, null) === "waiting_login") {
-    throw new Error("Windows sign-in is required to start herdr-core in the desktop session");
-  }
+  return session[0]!;
 }
 
-async function startThroughWmi(line: string, env: NodeJS.ProcessEnv, flags = 0): Promise<void> {
-  const environment = Object.entries(env).filter(([name, value]) => value !== undefined && !/[\r\n\0=]/.test(name) && !/[\r\n\0]/.test(value)).map(([name, value]) => `${name}=${value}`);
+/** WMI keeps existing headless hosts independent of the bridge's kill-on-close job. */
+export async function startHeadlessWindowsHerdr(exe: string, args: string[], log: string): Promise<void> {
+  for (const value of [exe, ...args, log]) if (/["\r\n\0]/.test(value)) throw new Error(`Invalid characters in ${value}`);
+  const line = `cmd.exe /d /c ""${exe}" ${args.join(" ")} >> "${log}" 2>&1"`;
+  const environment = Object.entries(process.env).filter(([name, value]) => value !== undefined && !/[\r\n\0=]/.test(name) && !/[\r\n\0]/.test(value)).map(([name, value]) => `${name}=${value}`);
   const script = [
     "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'",
     "[Console]::InputEncoding = [Text.Encoding]::UTF8; $payload = [Console]::In.ReadToEnd() | ConvertFrom-Json",
-    "$properties = @{ ShowWindow = [uint16]0; EnvironmentVariables = [string[]]$payload.environment }",
-    "if ($payload.flags) { $properties.CreateFlags = [uint32]$payload.flags }",
-    "$startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property $properties",
+    "$startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0; EnvironmentVariables = [string[]]$payload.environment }",
     "$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $payload.line; CurrentDirectory = $payload.cwd; ProcessStartupInformation = $startup }",
     "exit $r.ReturnValue",
   ].join("\n");
   const ps = Bun.spawn(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { stdin: "pipe", stdout: "ignore", stderr: "pipe", windowsHide: true });
-  ps.stdin.write(JSON.stringify({ line, environment, flags, cwd: homedir() }));
+  ps.stdin.write(JSON.stringify({ line, environment, cwd: homedir() }));
   ps.stdin.end();
   const [code, stderr] = await Promise.all([ps.exited, new Response(ps.stderr).text()]);
-  if (code !== 0) throw new Error(`Windows could not start the process through WMI (${code}): ${stderr.trim()}`);
+  if (code !== 0) throw new Error(`herdr could not be started through WMI (${code}): ${stderr.trim()}`);
 }

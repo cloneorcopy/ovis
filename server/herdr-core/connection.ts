@@ -1,7 +1,8 @@
 /**
  * One framed connection to herdr-core (`hc`), the runtime the Herdr desktop app runs its
- * terminals on. The transport speaks hc's protocol over its socket or through `hc connect` on
- * stdin/stdout.
+ * terminals on. It goes through `hc connect`, which speaks hc's protocol over stdin/stdout and
+ * resolves the core's endpoint the way every hc command does (HC_SESSION, HC_SOCKET, its config),
+ * so this side never guesses a socket path.
  *
  * The protocol (herdr-core schema/README.md, generation 1): a `hello` line in plain JSON-RPC
  * switches the connection to framed mode, where every frame is
@@ -350,6 +351,7 @@ export class HcConnection {
           if (end + 1 < value.length) readFrame(value.subarray(end + 1));
         }
       } catch (error) {
+        // a transport that could not start says why (hc-connect.ts on Windows starts the core first)
         if (error instanceof HcError) { fail(error.kind, error.message); return; }
       }
       fail("closed", "hc connect ended");
