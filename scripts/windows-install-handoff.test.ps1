@@ -2,9 +2,9 @@ $ErrorActionPreference = 'Stop'
 $installer = Join-Path $PSScriptRoot '..\install.ps1'
 $scratch = Join-Path ([IO.Path]::GetTempPath()) "ovis-install-handoff-$PID"
 $variables = 'OS', 'PROCESSOR_ARCHITECTURE', 'CI', 'PATH', 'USERPROFILE', 'LOCALAPPDATA', 'XDG_CONFIG_HOME',
-    'XDG_STATE_HOME', 'OVIS_REF', 'HERDR_WEB_UI_REF', 'OVIS_RUNTIME', 'OVIS_HC_BIN', 'OVIS_ADD', 'OVIS_ADD_ACCOUNT',
+    'XDG_STATE_HOME', 'OVIS_REF', 'OVIS_RUNTIME', 'OVIS_HC_BIN', 'OVIS_ADD', 'OVIS_ADD_ACCOUNT',
     'OVIS_JOIN', 'OVIS_INVITE', 'OVIS_FROM_SOURCE', 'OVIS_RELEASES_URL', 'OVIS_STATE_DIR', 'OVIS_UPDATE_CHANNEL',
-    'HERDR_WEB_STATE_DIR', 'HERDR_PLUGIN_CONFIG_DIR', 'HERDR_PLUGIN_STATE_DIR'
+    'HERDR_PLUGIN_CONFIG_DIR', 'HERDR_PLUGIN_STATE_DIR'
 $saved = @{}
 foreach ($name in $variables) { $saved[$name] = [Environment]::GetEnvironmentVariable($name) }
 

@@ -5,7 +5,6 @@
  */
 
 import { liveSessionsRefused } from "../herdr/test-session.ts";
-import { setTimeout } from "node:timers/promises";
 import { startIndependentWindowsCore } from "../windows-herdr-start.ts";
 import { HcError, type HcTransport } from "./connection.ts";
 import { coreSocket, userCore } from "./core-socket.ts";
@@ -53,6 +52,8 @@ export function spawnHcConnect(bin: string, env?: Record<string, string | undefi
 }
 
 const starting = new Map<string, Promise<void>>();
+/** how long a core started for this connection may take to open its pipe */
+const CORE_PIPE_WITHIN_MS = 30_000;
 
 function openWindowsCore(bin: string, env: Record<string, string>): HcTransport {
   const { path } = coreSocket({ env });
@@ -71,13 +72,15 @@ function openWindowsCore(bin: string, env: Record<string, string>): HcTransport 
     if (pending === undefined) starting.set(path, launched);
     try {
       await launched;
-      // The detached launcher reports dispatch, not readiness. The caller's hello deadline
-      // closes this transport and cancels the wait if the core never opens its pipe.
+      // The detached launcher reports dispatch, not readiness: the pipe is dialled until it opens, the caller's hello
+      // deadline closing this transport first when it does not
+      const deadline = Date.now() + CORE_PIPE_WITHIN_MS;
       for (;;) {
         signal.throwIfAborted();
         try { return await connect(); }
         catch (error) { if (!(error instanceof HcError) || error.kind !== "no_core") throw error; }
-        await setTimeout(100, undefined, { signal });
+        if (Date.now() > deadline) throw new HcError("closed", `herdr-core started but did not open ${path}`);
+        await Bun.sleep(100);
       }
     } finally {
       if (pending === undefined) starting.delete(path);
