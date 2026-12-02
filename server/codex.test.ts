@@ -1729,6 +1729,19 @@ describe("a Codex turn that ended in an error", () => {
     ]);
   });
 
+  it("shows the stopped divider for the person's turn interrupted after a sub-agent's turn started in it", () => {
+    const records = [
+      event({ type: "task_started", turn_id: "main", root_turn_id: "main" }),
+      message("user", "Hi"),
+      event({ type: "task_started", turn_id: "child", root_turn_id: "main" }),
+      event({ type: "turn_aborted", turn_id: "main", root_turn_id: "main", reason: "interrupted" }),
+    ];
+    expect(parseCodexTranscript(jsonl(...records)).map(({ parts }) => parts)).toEqual([
+      [{ kind: "text", text: "Hi" }],
+      [{ kind: "notice", text: "Stopped", source: "stopped" }],
+    ]);
+  });
+
   it("tells whether the rollout's last ended turn failed, from the file's end", async () => {
     expect(codexTurnEnd(recorded)).toBe("failed");
     const done = jsonl(event({ type: "task_complete", last_agent_message: "Done", error: null }));

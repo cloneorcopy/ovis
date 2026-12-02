@@ -132,8 +132,19 @@ it("leaves a confirmation that shows after the one it saw went unanswered to the
     },
   });
   expect(await control.change({ model: "claude-sonnet-5-5" }).catch((error: unknown) => error))
-    .toEqual(new ModelChangeFailed("Claude Code asks you to confirm the model switch in its terminal"));
+    .toEqual(new ModelChangeFailed("Claude Code did not confirm the change; check its terminal"));
   expect(asked).toEqual([null, "switch-1"]);
+});
+
+it("says Claude still asks only while the dialog it last saw stays open, unanswered", async () => {
+  const { control } = recordedClaude({
+    confirmMs: 600,
+    reported: async () => ({ model: "claude-haiku-5-5", effort: null }),
+    // every answer refused as the card redrew: the dialog is still up
+    confirm: async () => ({ card: "switch-1", answered: false }),
+  });
+  expect(await control.change({ model: "claude-sonnet-5-5" }).catch((error: unknown) => error))
+    .toEqual(new ModelChangeFailed("Claude Code asks you to confirm the model switch in its terminal"));
 });
 
 it("types nothing without a read of what Claude runs before it, and waits out a later read that is not ready", async () => {

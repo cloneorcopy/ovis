@@ -161,15 +161,18 @@ export function claudeModelControl(sources: ClaudeModelSources): ModelControl {
       // person answered it in the terminal: a dialog that shows after that is theirs, not this pick's)
       let card: string | null = null;
       let settled = false;
+      // the last look found the dialog still open, unanswered: only then does the terminal still ask
+      let asking = false;
       for (;;) {
         if (says(await reported())) return;
         if (!settled && choice && sources.confirm) {
           const seen = await sources.confirm(choice.choice.label, card);
           settled = seen === null ? card !== null : seen.answered;
+          asking = seen !== null && !seen.answered;
           if (seen !== null) card = seen.card;
           if (seen?.answered) continue; // delivery is not proof that Claude applied the change
         }
-        if (Date.now() >= deadline) throw new ModelChangeFailed(card !== null
+        if (Date.now() >= deadline) throw new ModelChangeFailed(asking
           ? "Claude Code asks you to confirm the model switch in its terminal"
           : "Claude Code did not confirm the change; check its terminal");
         await Bun.sleep(POLL_MS);
