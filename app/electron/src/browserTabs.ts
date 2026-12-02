@@ -673,8 +673,9 @@ export class BrowserTabs {
       contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
       // its page's dialogs never show (disableDialogs): an alert goes on at once, a confirm is cancelled, never "OK" to a
       // question like "Delete everything?", as nobody sees a box the agent's commands would wait on. A page that asks
-      // before it is left (beforeunload) is left: its agent asked to go
-      contents.on("will-prevent-unload", (event) => event.preventDefault());
+      // before it is left (beforeunload) is left while its agent drives it (it asked to go); a person holding it keeps
+      // the page's word, as on their own tabs
+      contents.on("will-prevent-unload", (event) => { if (!tab.held) event.preventDefault(); });
     }
     contents.setWindowOpenHandler(({ url }) => {
       if (!this.tabs.has(tab.id)) return { action: "deny" };
@@ -714,4 +715,3 @@ export class BrowserTabs {
     contents.on("destroyed", () => { if (this.tabs.get(tab.id) === tab) this.close(tab.id); });
   }
 }
-

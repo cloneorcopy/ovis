@@ -160,6 +160,34 @@ describe.skipIf(!linux)("the built-in browser's agent endpoint in Electron", () 
       await page.getByRole("button", { name: "Delete" }).click();
       expect(await within(page.evaluate(() => document.title))).toBe("kept");
       expect(met).toEqual(["alert: Saved!", "confirm: Delete everything?"]);
+      // a tool that answers it itself, after Ovis did (Playwright with no listener of its own): told it did, never an error
+      const raw = new WebSocket(`ws://127.0.0.1:${port}/devtools/browser/${tokens.a}`);
+      await new Promise((open, failed) => { raw.onopen = open; raw.onerror = failed; });
+      let next = 0;
+      const answers = new Map<number, (message: { result?: unknown; error?: { message: string } }) => void>();
+      const events: { method: string; sessionId?: string }[] = [];
+      let heard: (() => void) | null = null;
+      raw.onmessage = (event) => {
+        const message = JSON.parse(String(event.data)) as { id?: number; method?: string; sessionId?: string; result?: unknown; error?: { message: string } };
+        if (message.id !== undefined) answers.get(message.id)?.(message);
+        else if (message.method) { events.push({ method: message.method, sessionId: message.sessionId }); heard?.(); }
+      };
+      const call = (method: string, params: object = {}, sessionId?: string) => new Promise<{ result?: unknown; error?: { message: string } }>((done) => {
+        const id = ++next;
+        answers.set(id, done);
+        raw.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+      });
+      try {
+        const { targetInfos } = (await call("Target.getTargets")).result as { targetInfos: { targetId: string; url: string }[] };
+        const { sessionId } = (await call("Target.attachToTarget", { targetId: targetInfos.find((info) => info.url === `http://a.localhost:${site.port}/confirm`)!.targetId, flatten: true })).result as { sessionId: string };
+        await call("Page.enable", {}, sessionId);
+        const closed = new Promise<void>((done) => { heard = () => { if (events.some((each) => each.method === "Page.javascriptDialogClosed" && each.sessionId === sessionId)) done(); }; });
+        await page.evaluate(() => { setTimeout(() => alert("Again"), 0); });
+        await within(closed);
+        expect(await call("Page.handleJavaScriptDialog", { accept: true }, sessionId)).toMatchObject({ result: {} });
+      } finally {
+        raw.close();
+      }
     } finally {
       await a.close();
     }

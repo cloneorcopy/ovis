@@ -835,7 +835,7 @@ export class ServerBrowser {
     void taking.then((picture) => {
       running.picturing.delete(targetId);
       // a session the browser ended (its renderer gone) is made anew for the next picture
-      if (picture === null && running.pictures.get(targetId) === session) running.pictures.delete(targetId);
+      if (picture === null) this.dropOwnSession(running, targetId, session);
     });
     try {
       return await Promise.race([taking, late]);
@@ -906,7 +906,7 @@ export class ServerBrowser {
     };
     const run = () => send().catch((error: unknown) => {
       // a session the browser ended (its renderer gone) is made anew for the next input
-      if (running.pictures.get(targetId) === session) running.pictures.delete(targetId);
+      this.dropOwnSession(running, targetId, session);
       throw error;
     });
     const done = (running.inputs.get(targetId) ?? Promise.resolve()).then(run);
@@ -952,12 +952,24 @@ export class ServerBrowser {
         running.own.set(sessionId, (message) => this.ownEvent(running, targetId, message));
         // its page's dialogs and file choosers come to this session (ownEvent)
         await running.pipe.send("Page.enable", {}, sessionId);
+        // one the page opened before (a popup's, at its first script) is told to no one: it is cancelled now
+        void running.pipe.send("Page.handleJavaScriptDialog", { accept: false }, sessionId).catch(() => {});
         return sessionId;
       });
       running.pictures.set(targetId, session);
       session.catch(() => running.pictures.delete(targetId));
     }
     return session;
+  }
+
+  /** a session of the server's own the browser ended: forgotten and let go of, so only the one made anew answers the tab's dialogs */
+  private dropOwnSession(running: Running, targetId: string, session: Promise<string>): void {
+    if (running.pictures.get(targetId) !== session) return;
+    running.pictures.delete(targetId);
+    void session.then((sessionId) => {
+      running.own.delete(sessionId);
+      return running.pipe.send("Target.detachFromTarget", { sessionId });
+    }).catch(() => {});
   }
 
   private ownEvent(running: Running, targetId: string, message: CdpMessage): void {
