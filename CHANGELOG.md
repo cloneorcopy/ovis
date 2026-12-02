@@ -801,6 +801,10 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 - On herdr, Claude Code's input cursor and other reverse-video cells show again on a light theme:
   they are drawn in the theme's colours instead of white.
   ([#5140](https://github.com/devswha/ovis/pull/5140))
+- Terminals draw again on the regional copy of the hosted app (`app-ap.ovis.sh`): its web server sent
+  a policy from when it was set up, which did not let the terminal's WebAssembly start. It now
+  sends the policy of the release it serves, as `app.ovis.sh` does.
+  ([#5176](https://github.com/devswha/ovis/pull/5176))
 
 ## [0.5.13] - 2026-11-28
 
