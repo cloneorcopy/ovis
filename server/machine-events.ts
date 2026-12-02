@@ -14,10 +14,15 @@ export interface MachineEventDocument {
   seen?: { list(): SeenFinish[]; subscribe(listener: (finish: SeenFinish) => void): () => void };
   /** Filtered for the authenticated device and browser at the transport's admission boundary. */
   pairings?: { subscribe(listener: (event: DevicePairedEvent | DevicePairedSeenEvent | DeviceRemovedEvent | RelayPairingsEvent | RemotePairingsEvent | PendingRedemptionsEvent) => void): () => void };
+  /**
+   * PCs this document never names: for anyone but the desktop app's own window, the account PCs that window opened
+   * (MachineManager.ownWindowDrives). Its rows and their messages are left out.
+   */
+  hidden?: (machineId: string) => boolean;
 }
 
 /** Initial documents and subsequent invalidations use exactly the same redaction on either transport. */
-export function subscribeMachineEvents({ manager, preferences, herdrSidebar, seen, pairings }: MachineEventDocument, send: (event: MachineEvent) => void): () => void {
+export function subscribeMachineEvents({ manager, preferences, herdrSidebar, seen, pairings, hidden }: MachineEventDocument, send: (event: MachineEvent) => void): () => void {
   const stops: Array<() => void> = [];
   let active = true;
   let lastRoster: string | null = null;
@@ -36,7 +41,8 @@ export function subscribeMachineEvents({ manager, preferences, herdrSidebar, see
       toldSidebar = encoded;
       tell(event);
     };
-    const sendRoster = (machines: Machine[]) => {
+    const sendRoster = (all: Machine[]) => {
+      const machines = hidden ? all.filter((machine) => !hidden(machine.id)) : all;
       roster = machines;
       const shown = withoutHiddenTokens(rows, machines);
       const incoming = reportedTokenValues(shown);
@@ -49,6 +55,7 @@ export function subscribeMachineEvents({ manager, preferences, herdrSidebar, see
     };
     stops.push(manager.subscribe((event) => {
       if (event.type === "machines") { sendRoster(event.machines); return; }
+      if ("machine_id" in event && hidden?.(event.machine_id)) return;
       tell(event.type === "machine-message" && event.message.type === "snapshot"
         ? { ...event, message: { ...event.message, snapshot: snapshotWithoutHiddenTokens(rows, event.message.snapshot) } }
         : event);

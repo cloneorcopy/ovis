@@ -86,7 +86,7 @@ async function handleWindowPc(request: Request, action: string, manager: Machine
     if (typeof body.id !== "string" || typeof body.signature !== "string" || !/^[A-Za-z0-9_-]{86}$/.test(body.signature)) {
       return fail("invalid_body", "Expected a challenge id and signature", 400);
     }
-    if (!manager.answerWindowSign(body.id, body.signature)) return fail("unknown_challenge", "That challenge is no longer pending.", 404);
+    if (!await manager.answerWindowSign(body.id, body.signature)) return fail("unknown_challenge", "That challenge is no longer pending.", 404);
     return new Response(null, { status: 204 });
   }
   try {
@@ -242,7 +242,9 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
       const asked = url.searchParams.getAll("verify_source_boot");
       // as the machine events tell it, for every answer below: without the token values herdr's rows hide
       // (withoutHiddenTokens), and without a PC's own agent_refs (wireMachine)
-      const shown = () => (accountRow ? accountRoster : withoutHiddenTokens)(herdrSidebar?.get() ?? null, manager.list()).map((machine) => wireMachine(machine, false));
+      // the PCs the own window opened are that window's alone (machine-events.ts `hidden`)
+      const listed = () => ownWindow ? manager.list() : manager.list().filter((machine) => !manager.ownWindowDrives(machine.id));
+      const shown = () => (accountRow ? accountRoster : withoutHiddenTokens)(herdrSidebar?.get() ?? null, listed()).map((machine) => wireMachine(machine, false));
       if (asked.length === 0) {
         if (url.searchParams.get("compact_agents") !== "1") return jsonResponse({ machines: shown() } satisfies MachineRoster);
         return jsonResponse({ machines: shown().map((machine) => wireMachine(machine, true)) } satisfies { machines: WireMachine[] });
@@ -338,7 +340,7 @@ export async function handleMachineRequest(request: Request, manager: MachineMan
             if (bytes.byteLength > MACHINE_EVENTS_QUEUE_BYTES) large.push({ end: written, bytes: bytes.byteLength });
             retell();
           };
-          stop = subscribeMachineEvents({ manager, preferences, herdrSidebar, seen, pairings },
+          stop = subscribeMachineEvents({ manager, preferences, herdrSidebar, seen, pairings, ...(ownWindow ? {} : { hidden: (id: string) => manager.ownWindowDrives(id) }) },
             (event) => send(`data: ${JSON.stringify(wireMachineEvent(event, url.searchParams.get("compact_agents") === "1"))}\n\n`));
           if (closed) { cleanup(); return; }
           heartbeat = machineEventsClock.heartbeat(() => send(": heartbeat\n\n"));

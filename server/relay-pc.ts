@@ -173,6 +173,8 @@ export class WindowRelayPcKey implements RelayDeviceStore {
   }
 
   get direct(): readonly string[] { return this.device.direct ?? []; }
+  /** the window's sign-in key this PC is opened with */
+  get publicSpki(): string { return this.device.public_spki; }
   async get(serverId: string): Promise<RelayDevice | undefined> {
     return serverId === this.device.server_id ? this.device : undefined;
   }

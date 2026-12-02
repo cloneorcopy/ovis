@@ -5,7 +5,7 @@ import { openPage, type Page } from "../lib/page.fixture.ts";
 import type { Machine } from "../../shared/machines.ts";
 import type { PaneInfo, SessionSnapshot, WorkspaceInfo } from "../../shared/protocol.ts";
 import type { AppActions } from "../lib/actions.ts";
-import { SettingsProvider } from "../lib/settings.ts";
+import { SettingsProvider, SIDEBAR_FILTER_STORAGE_KEY } from "../lib/settings.ts";
 import { useRosterState } from "../lib/useMachineRoster.ts";
 import { MachineSidebar } from "./MachineSidebar.tsx";
 
@@ -138,6 +138,20 @@ it("folds an unreachable group and an off link together at the end of the PC lis
   expect(check.textContent).toBe("Check again");
   await act(async () => { check.click(); });
   expect(checked).toEqual([desktopPcId]);
+});
+
+it("shows a matching PC from the folded off group while the filter is on, and folds it again when cleared", async () => {
+  const nas: Machine = { ...pc("nas", "relay", "NAS", snapshotOf(["media"], [])), state: "reconnecting", error: "The PC did not answer through the relay" };
+  page.window.localStorage.setItem(SIDEBAR_FILTER_STORAGE_KEY, "true");
+  await mount([desk, nas]);
+  const group = page.one('section[aria-label="PC NAS"]');
+  expect(group.hidden).toBe(true);
+  const field = page.one<HTMLInputElement>(".sidebar-filter-input");
+  await page.type(field, "NAS");
+  expect(group.hidden).toBe(false);
+  expect(page.one(".machine-offline-toggle").getAttribute("aria-expanded")).toBe("true");
+  await page.type(field, "");
+  expect(group.hidden).toBe(true);
 });
 
 // happy-dom lays nothing out: a row under a [hidden] fold (the Agents list's resting idle agents) has no box, as in a browser

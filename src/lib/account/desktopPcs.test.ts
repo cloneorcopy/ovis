@@ -1,12 +1,13 @@
 import { describe, expect, it, spyOn } from "bun:test";
 import { act, createElement } from "react";
 import { FakeAccountService, WEB_REDIRECT } from "../../../shared/account-service-fake.ts";
+import type { Machine } from "../../../shared/machines.ts";
 import { base64url } from "../../../shared/relay-device.ts";
 import { fromBase64Url } from "../../../shared/relay-pair-sas.ts";
 import { ShellPcs } from "../../components/ShellPcs.tsx";
 import { openPage } from "../page.fixture.ts";
 import { SettingsProvider } from "../settings.ts";
-import { readKeyPcs, useDesktopKeyPcs, type KeyPcsDeps } from "./desktopPcs.ts";
+import { readKeyPcs, useDesktopKeyPcs, type DesktopKeyPcs, type KeyPcsDeps } from "./desktopPcs.ts";
 import { AccountService } from "./service.ts";
 import { beginSignIn, finishSignIn, signInReturn } from "./signin.ts";
 import { memoryAccountStore, memoryLock, type AccountStore } from "./store.ts";
@@ -89,24 +90,32 @@ describe("the desktop app's own key to the account's PCs", () => {
 
 const office = { server_id: "b".repeat(32), server_public_key: "pinned-key", relay: "wss://relay.example", name: "Office" };
 const relayApi = "/api/machines/relay/account";
+type Roster = readonly Pick<Machine, "id" | "relay" | "server_id">[];
 
-async function withDesktopLink(answer: (path: string, init: RequestInit | undefined) => Response, run: (fixture: {
+async function withDesktopLink(answer: (path: string, init: RequestInit | undefined) => Response | Promise<Response>, run: (fixture: {
   readonly store: AccountStore;
   readonly page: ReturnType<typeof openPage>;
   readonly checked: ReturnType<typeof Promise.withResolvers<Awaited<ReturnType<KeyPcsDeps["check"]>>>>;
-}) => Promise<void>) {
+  readonly checks: () => number;
+  readonly recheck: () => void;
+  readonly setRoster: (roster: Roster) => Promise<void>;
+}) => Promise<void>, initialRoster: Roster = []) {
   const { deps, store } = await desktopSignedIn("desk-driving", "fresh");
   const page = openPage();
   const checked = Promise.withResolvers<Awaited<ReturnType<KeyPcsDeps["check"]>>>();
-  const load = async (): Promise<KeyPcsDeps> => ({ ...deps, openable: () => [office], check: () => checked.promise });
+  let checks = 0;
+  const load = async (): Promise<KeyPcsDeps> => ({ ...deps, openable: () => [office], check: () => { checks++; return checked.promise; } });
   const fetched = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: RequestInfo | URL, init?: RequestInit) =>
     answer(String(input), init), { preconnect: globalThis.fetch.preconnect }));
-  function Probe() {
-    return createElement(ShellPcs, useDesktopKeyPcs(true, true, load));
+  let hook: DesktopKeyPcs | undefined;
+  function Probe({ roster }: { roster: Roster }) {
+    hook = useDesktopKeyPcs(true, true, load, roster);
+    return createElement(ShellPcs, hook);
   }
+  const setRoster = (roster: Roster) => page.render(createElement(SettingsProvider, null, createElement(Probe, { roster })));
   try {
-    await page.render(createElement(SettingsProvider, null, createElement(Probe)));
-    await run({ store, page, checked });
+    await setRoster(initialRoster);
+    await run({ store, page, checked, checks: () => checks, recheck: () => hook?.recheck(office.server_id), setRoster });
   } finally {
     await page.close();
     fetched.mockRestore();
@@ -120,6 +129,38 @@ function signs(lines: (tell: (line: object) => void) => void): Response {
 }
 
 const answered = { kind: "answered", route: "relay", rttMs: 1 } as const;
+
+it("closes the signs stream while the window is hidden and re-offers its PC when shown", async () => {
+  const streams: AbortSignal[] = [];
+  const offeredOn: number[] = [];
+  let hidden = false;
+  await withDesktopLink((path, init) => {
+    if (path === `${relayApi}/signs` && init?.signal) {
+      streams.push(init.signal);
+      return signs((tell) => tell({ ready: true }));
+    }
+    if (path === `${relayApi}/open`) {
+      offeredOn.push(streams.length);
+      return Response.json({ machine: { id: "account-office" } });
+    }
+    return new Response(null, { status: 404 });
+  }, async ({ page, checked }) => {
+    const doc = page.window.document;
+    Object.defineProperty(doc, "hidden", { get: () => hidden });
+    Object.defineProperty(doc, "visibilityState", { get: () => hidden ? "hidden" : "visible" });
+    const show = (next: boolean) => act(async () => {
+      hidden = !next;
+      doc.dispatchEvent(new page.window.Event("visibilitychange"));
+    });
+    await act(async () => { checked.resolve(answered); });
+    expect(offeredOn).toEqual([1]);
+    await show(false);
+    expect(streams.map((signal) => signal.aborted)).toEqual([true]);
+    await show(true);
+    expect(streams.map((signal) => signal.aborted)).toEqual([true, false]);
+    expect(offeredOn).toEqual([1, 2]);
+  });
+});
 
 it("opens an answered PC on the window's server, and opens it again after the signs stream reconnects", async () => {
   const first = Promise.withResolvers<unknown>();
@@ -183,6 +224,46 @@ it("answers a signs-stream challenge with a signature made by the sign-in key", 
   });
 });
 
+it.each(["session", "signin_key"] as const)("does not send a signature if the %s changes while signing", async (record) => {
+  const signing = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<ArrayBuffer>();
+  const opened = Promise.withResolvers<void>();
+  let tell: ((line: object) => void) | undefined;
+  const replies: string[] = [];
+  await withDesktopLink((path, init) => {
+    if (path === `${relayApi}/signs`) return signs((send) => { tell = send; send({ ready: true }); });
+    if (path === `${relayApi}/open`) {
+      opened.resolve();
+      return Response.json({ machine: { id: "account-office" } });
+    }
+    if (path === `${relayApi}/sign`) {
+      replies.push(JSON.parse(String(init?.body)).id);
+      return new Response(null, { status: 204 });
+    }
+    return new Response(null, { status: 404 });
+  }, async ({ checked, store }) => {
+    await act(async () => { checked.resolve(answered); });
+    await opened.promise;
+    const cryptoSign = spyOn(crypto.subtle, "sign").mockImplementation(async () => {
+      signing.resolve();
+      return finish.promise;
+    });
+    try {
+      const nonce = base64url(new Uint8Array(32).fill(9));
+      tell?.({ id: "stale", server_id: office.server_id, nonce });
+      await signing.promise;
+      await act(async () => {
+        if (record === "session") await store.set("session", undefined);
+        else await store.set("signin_key", undefined);
+        finish.resolve(new ArrayBuffer(64));
+      });
+      expect(replies).toEqual([]);
+    } finally {
+      cryptoSign.mockRestore();
+    }
+  });
+});
+
 it("keeps the own-page link when the server refuses to open an answered PC", async () => {
   const refused = Promise.withResolvers<void>();
   await withDesktopLink((path) => {
@@ -199,4 +280,32 @@ it("keeps the own-page link when the server refuses to open an answered PC", asy
     expect(link.textContent).toBe("Office");
     expect(link.closest("li")?.getAttribute("data-pc-state")).toBe("on");
   });
+});
+
+it.each(["a fresh answered check", "the conflicting roster row leaving"] as const)("retries a refused open on %s", async (trigger) => {
+  const roster: Roster = trigger === "a fresh answered check" ? [] : [{ id: "paired-office", server_id: office.server_id }];
+  const first = Promise.withResolvers<Response>();
+  let opens = 0;
+  await withDesktopLink((path) => {
+    if (path === `${relayApi}/signs`) return signs((tell) => tell({ ready: true }));
+    if (path === `${relayApi}/open`) {
+      if (++opens === 1) return first.promise;
+      return Response.json({ machine: { id: "account-office" } });
+    }
+    return new Response(null, { status: 404 });
+  }, async ({ checked, checks, recheck, setRoster }) => {
+    await act(async () => { checked.resolve(answered); });
+    expect(opens).toBe(1);
+    await act(async () => {
+      first.resolve(trigger === "a fresh answered check"
+        ? Response.json({}, { status: 502 })
+        : Response.json({ error: { code: "already_listed", message: "PC already listed" } }, { status: 409 }));
+    });
+    expect(opens).toBe(1);
+    if (trigger === "a fresh answered check") await act(async () => { recheck(); });
+    else await setRoster([]);
+    expect({ opens, checks: checks() }).toEqual({ opens: 2, checks: trigger === "a fresh answered check" ? 2 : 1 });
+    await act(async () => { recheck(); });
+    expect(opens).toBe(2);
+  }, roster);
 });

@@ -1273,8 +1273,23 @@ PC's link (`/s/<server_id>/`).
 
 The app's server carries each connection to that PC, encrypted from server to server, over a direct
 route when available or through the relay. The window signs each new connection's challenge with its
-own key and never gives the private key to the server. The server keeps the temporary rows only in
-memory. The app's own window can drive those PCs; other clients of the server can only watch.
+own key and never gives the private key to the server; it has 7 seconds to answer, inside the 10 the
+other PC waits for a connection's setup. The server accepts only a signature by the key the PC was
+opened with. An open with another sign-in key first closes and removes everything the previous key
+opened. The server keeps the temporary rows only in memory, under an ID taken from each PC's
+`server_id`, so a PC opened again keeps its place in the sidebar.
+
+Only the app's own window reaches these PCs. The app makes a secret for each launch, gives it to the
+server it starts, and adds it (`x-ovis-window`) to every request its own window sends to that
+server. The three routes the window uses (`POST /api/machines/relay/account/open`,
+`GET /api/machines/relay/account/signs` and `POST /api/machines/relay/account/sign`) answer 403
+`own_window_only` to any request without that secret, including another program on the same PC
+that reaches the server's loopback address. Such a caller, a paired phone, and a browser get 403
+`read_only` for any write to those PCs. They do not see those PCs in `GET /api/machines`, in the
+machine events, or in what agents list. A server started without the secret answers no caller as
+the own window. The window drives a PC only when that PC admitted the key to drive. When it admitted
+the key only to watch, the window watches too.
+
 When the window stops listening for challenges, the server closes and removes those connections
 after 15 seconds without a listener. Revoking the device on the other PC still closes its session.
 

@@ -98,6 +98,11 @@ const OPEN = 1;
 export const ASSIGNMENT_MS = 10_000;
 export const PC_ANSWER_MS = 15_000;
 export const ADMISSION_MS = MUX_SETUP_MS;
+/**
+ * How long a window that signs AUTH for this side (`signAuth`) has to answer. The PC ends its setup MUX_SETUP_MS after it
+ * accepted the connection and does not wait longer for a signature, so the signature must come well inside that.
+ */
+export const WINDOW_SIGN_MS = 7_000;
 const PAIR_APPROVAL_GRACE_MS = 5_000;
 
 export interface RelaySocket {
@@ -350,11 +355,6 @@ export async function openRelayChannel(offer: RelayOffer, options: RelayChannelO
         } else {
           if (device.device_id === null) throw new MuxProtocolError("auth_failed", "Pair this device first");
           const nonce = Uint8Array.from(atob(frame.payload.nonce.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
-          if (signAuth) {
-            // The window has 20 s to reply; keep this side up to receive that reply and the PC's answer.
-            expect(20_000 + ADMISSION_MS, () => new RelayAdmissionTimeoutError("auth"));
-            mux?.extendSetup(20_000 + ADMISSION_MS);
-          }
           const signature = await (signAuth ? signAuth(nonce, offer.server_id) : sign(device, nonce, offer.server_id));
           options.signal?.throwIfAborted();
           await send({ type: FrameType.AUTH, flags: 0, stream_id: 0,

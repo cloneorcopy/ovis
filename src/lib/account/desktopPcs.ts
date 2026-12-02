@@ -5,12 +5,14 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import type { Machine } from "../../../shared/machines.ts";
 import { sign } from "../../../shared/relay-device.ts";
 import { fromBase64Url } from "../../../shared/relay-pair-sas.ts";
 import { accountPcSigns, answerAccountPcSign, ApiError, openAccountPc } from "../api.ts";
 import type { PcStatus, ProbeTarget } from "../relay/pcStatus.ts";
 import type { RelayDevice } from "../relay/device.ts";
 import { thisDeviceLabel } from "../phone.ts";
+import { usePageVisible } from "../visibility.ts";
 import { backoffDelay } from "../ws.ts";
 import { accountDevice } from "./accountDevice.ts";
 import { myPcs } from "./myPcs.ts";
@@ -79,8 +81,17 @@ export interface DesktopKeyPcs {
   readonly signInAgain: AccountSession | null;
 }
 
-/** `links`: a fallback page can list other PCs but cannot open them on its server. `shown` only gates probes. */
-export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: () => Promise<KeyPcsDeps> = loadDeps): DesktopKeyPcs {
+/** An open's last outcome in one signs stream: a failed one waits for a newer answered check, a refused one for a roster change. */
+type OpenAttempt =
+  | { readonly state: "pending" | "opened" }
+  | { readonly state: "failed"; readonly answered: number }
+  | { readonly state: "refused"; readonly roster: string };
+
+/**
+ * `links`: a fallback page can list other PCs but cannot open them on its server. `shown` only gates probes.
+ * `listed`: the window's roster; a PC refused as already listed there is offered again once it changes.
+ */
+export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: () => Promise<KeyPcsDeps> = loadDeps, listed: readonly Pick<Machine, "id" | "relay" | "server_id">[] = []): DesktopKeyPcs {
   const [targets, setTargets] = useState<readonly ProbeTarget[]>([]);
   const [publicKey, setPublicKey] = useState<string | undefined>(undefined);
   const [signInAgain, setSignInAgain] = useState<AccountSession | null>(null);
@@ -91,8 +102,13 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
   const checkedAt = useRef(new Map<string, number>());
   // each PC's latest check: an earlier one that ends later says nothing over it
   const latest = useRef(new Map<string, symbol>());
+  // how many checks of each PC answered: a failed open is tried again once per newer one
+  const answeredChecks = useRef(new Map<string, number>());
   const visible = useRef(shown);
   visible.current = shown;
+  // Electron hides the window on Close (to the tray): the page reads hidden then, and the server drops its PCs
+  const pageShown = usePageVisible();
+  const roster = listed.map((machine) => `${machine.id}:${machine.relay?.server_id ?? machine.server_id ?? ""}`).sort().join(" ");
 
   const check = (pc: ProbeTarget, force: boolean): void => {
     const now = Date.now();
@@ -106,7 +122,11 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
       return new Map(current).set(pc.server_id, previous === undefined ? { kind: "checking" } : { kind: "checking", previous });
     });
     void deps.current.check(pc).catch((): PcStatus => ({ kind: "offline", reason: "relay", at: Date.now() }))
-      .then((found) => { if (latest.current.get(pc.server_id) === asked) setStatus((current) => new Map(current).set(pc.server_id, found)); });
+      .then((found) => {
+        if (latest.current.get(pc.server_id) !== asked) return;
+        if (found.kind === "answered") answeredChecks.current.set(pc.server_id, (answeredChecks.current.get(pc.server_id) ?? 0) + 1);
+        setStatus((current) => new Map(current).set(pc.server_id, found));
+      });
   };
 
   useEffect(() => {
@@ -158,15 +178,15 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
     if (on && shown) for (const pc of targets) check(pc, false);
   }, [on, targets, shown]);
 
-  const findings = useRef({ targets, status });
+  const findings = useRef({ targets, status, roster });
   const offerAnswered = useRef<(() => void) | null>(null);
   useEffect(() => {
-    findings.current = { targets, status };
+    findings.current = { targets, status, roster };
     offerAnswered.current?.();
-  }, [targets, status]);
+  }, [targets, status, roster]);
   useEffect(() => {
     const store = deps.current?.store;
-    if (on !== true || publicKey === undefined || store === undefined) return;
+    if (on !== true || !pageShown || publicKey === undefined || store === undefined) return;
     const lifetime = new AbortController();
     const previouslyOffered = new Set<string>();
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -174,37 +194,53 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
     const connect = async () => {
       const connection = new AbortController();
       const signal = AbortSignal.any([lifetime.signal, connection.signal]);
-      const offered = new Set<string>();
+      const attempts = new Map<string, OpenAttempt>();
       const requestSignal = () => AbortSignal.any([signal, AbortSignal.timeout(REQUEST_MS)]);
+      // A sign-in may end, or another begin, before its directory refresh lands. Never sign or answer with its old key then.
+      const keyNow = async () => {
+        const [current, session] = await Promise.all([store.get("signin_key"), store.get("session")]);
+        return signal.aborted || current?.no == null || current.key.public_spki !== publicKey
+          || session?.account !== current.account || session.sign_in_id !== current.sign_in_id ? null : current;
+      };
       try {
         for await (const line of accountPcSigns(signal)) {
           if (signal.aborted) return;
           if ("ready" in line) {
             // Send opens independently: a server can ask for a signature while answering an open.
             offerAnswered.current = () => {
-              for (const pc of findings.current.targets) {
-                const now = findings.current.status.get(pc.server_id);
-                const found = now?.kind === "checking" ? now.previous : now;
-                if (offered.has(pc.server_id) || (found?.kind !== "answered" && !previouslyOffered.has(pc.server_id))) continue;
-                offered.add(pc.server_id);
+              const { targets: pcs, status: found, roster: listedNow } = findings.current;
+              for (const pc of pcs) {
+                const now = found.get(pc.server_id);
+                const shownNow = now?.kind === "checking" ? now.previous : now;
+                if (shownNow?.kind !== "answered" && !previouslyOffered.has(pc.server_id)) continue;
+                const answered = answeredChecks.current.get(pc.server_id) ?? 0;
+                const last = attempts.get(pc.server_id);
+                if (last?.state === "pending" || last?.state === "opened" || (last?.state === "failed" && last.answered >= answered)
+                  || (last?.state === "refused" && last.roster === listedNow)) continue;
+                attempts.set(pc.server_id, { state: "pending" });
                 previouslyOffered.add(pc.server_id);
-                void openAccountPc(pc, publicKey, requestSignal()).catch(() => {
-                  // The roster alone replaces a link. A refusal or failed request leaves the link in place.
-                });
+                // The roster alone replaces a link: a refusal or failed request leaves the link in place until a retry opens it.
+                void openAccountPc(pc, publicKey, requestSignal()).then(
+                  () => { attempts.set(pc.server_id, { state: "opened" }); },
+                  (error: unknown) => {
+                    attempts.set(pc.server_id, error instanceof ApiError && error.code === "already_listed"
+                      ? { state: "refused", roster: listedNow } : { state: "failed", answered });
+                    if (!signal.aborted) offerAnswered.current?.();
+                  },
+                );
               }
             };
             offerAnswered.current();
             continue;
           }
           const pc = findings.current.targets.find((target) => target.server_id === line.server_id);
-          if (pc === undefined || !offered.has(line.server_id)) continue;
+          if (pc === undefined || !attempts.has(line.server_id)) continue;
           void (async () => {
-            // A sign-in may end before its directory refresh lands. Never sign with its old key then.
-            const [current, session] = await Promise.all([store.get("signin_key"), store.get("session")]);
-            if (signal.aborted || current?.no == null || current.key.public_spki !== publicKey
-              || session?.account !== current.account || session.sign_in_id !== current.sign_in_id) return;
+            const current = await keyNow();
+            if (current === null) return;
             const signature = await sign(accountDevice({ v: 1, ...pc }, current.key), fromBase64Url(line.nonce), line.server_id);
-            if (!signal.aborted) await answerAccountPcSign(line.id, signature, requestSignal());
+            // signing takes a while: the sign-in may have changed meanwhile
+            if (await keyNow() !== null) await answerAccountPcSign(line.id, signature, requestSignal());
           })().catch(() => {
             // An expired or unsignable challenge fails its admission, not the whole stream.
           });
@@ -224,7 +260,7 @@ export function useDesktopKeyPcs(on: boolean | "links", shown: boolean, load: ()
       clearTimeout(retry);
       offerAnswered.current = null;
     };
-  }, [on, publicKey]);
+  }, [on, pageShown, publicKey]);
 
   const pcs = useMemo(() => targets.map((pc) => ({ server_id: pc.server_id, name: pc.name ?? null })), [targets]);
   return {
