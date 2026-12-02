@@ -1,5 +1,5 @@
 import { afterEach, expect, it, mock, spyOn } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findHc } from "./discovery.ts";
@@ -283,8 +283,9 @@ it.skipIf(platform === "win32")("names the same herdr after a server restart on 
   try {
     expect(before).not.toBeNull();
     expect(finishHerdrIdentity()).toBe(before);
-    rmSync(join(dir, "hc.sock"));
-    writeFileSync(join(dir, "hc.sock"), "");
+    // a new core's socket, made while the old file is still there so it cannot get its inode back
+    writeFileSync(join(dir, "hc.sock.new"), "");
+    renameSync(join(dir, "hc.sock.new"), join(dir, "hc.sock"));
     expect(finishHerdrIdentity()).not.toBe(before);
   } finally {
     again.stop();
