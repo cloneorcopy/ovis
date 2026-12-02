@@ -44,6 +44,8 @@ export const OUTLINE_BYTES = 48 * 1024;
 /** the most of an evaluate result one answer carries */
 export const RESULT_BYTES = 32 * 1024;
 const KEEP_SHOTS = 30;
+/** how long after an act a page load it started is told, at most */
+const START_MS = 500;
 /** calls one pane makes in a minute at most: a page is read and acted on in many small steps */
 export const BROWSER_CALLS_PER_MINUTE = 120;
 const NAME_CHARS = 200;
@@ -275,7 +277,7 @@ export class BrowserCalls {
     if (error instanceof CdpClosed) {
       const driver = this.drivers.get(key);
       if (driver) this.drop(key, driver);
-      return failure("device_unavailable", "The Ovis browser is not answering.", "Call again; if it keeps failing, the person checks the Built-in browser in Ovis's Settings.", "browser_unreachable", { reason: "delivery_unknown" });
+      return failure("device_unavailable", `The Ovis browser is not answering: ${error.message}`, "Call again; if it keeps failing, the person checks the Built-in browser in Ovis's Settings.", "browser_unreachable", { reason: "delivery_unknown" });
     }
     if (error instanceof CdpTimeout) {
       return failure("device_unavailable", `${error.message} A person may have taken control of this tab in Ovis.`, "Take a snapshot before acting again.", "browser_timeout", { reason: "delivery_unknown" });
@@ -469,24 +471,22 @@ export class BrowserCalls {
 
   /** runs an act, then, when it started a page load in the tab, waits for that load (at most loadMs) */
   private async settle(driver: Driver, tab: Tab, act: () => Promise<unknown>): Promise<void> {
-    let started = false, stopped = false;
-    let wake: (() => void) | null = null;
+    const started = Promise.withResolvers<boolean>(), stopped = Promise.withResolvers<void>();
     const off = driver.client.listen((event: CdpEvent) => {
       if (event.sessionId !== tab.sessionId) return;
-      if (event.method === "Page.frameStartedLoading" || event.method === "Page.frameRequestedNavigation") started = true;
-      if (event.method === "Page.loadEventFired" || event.method === "Page.frameStoppedLoading") { stopped = true; wake?.(); }
+      if (event.method === "Page.frameStartedLoading" || event.method === "Page.frameRequestedNavigation") started.resolve(true);
+      if (event.method === "Page.loadEventFired" || event.method === "Page.frameStoppedLoading") stopped.resolve();
     });
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const within = <T>(ms: number, value: T) => new Promise<T>((done) => { timers.push(setTimeout(() => done(value), ms)); });
     try {
       await act();
-      // a load an act starts begins within a moment of it
-      await Bun.sleep(300);
-      if (!started || stopped) return;
-      await new Promise<void>((done) => {
-        wake = done;
-        setTimeout(done, this.options.loadMs ?? 20_000);
-      });
+      // a load the act starts is told within a moment of it, or there is none to wait for
+      if (!await Promise.race([started.promise, within(START_MS, false)])) return;
+      await Promise.race([stopped.promise, within(this.options.loadMs ?? 20_000, undefined)]);
     } finally {
       off();
+      for (const timer of timers) clearTimeout(timer);
     }
   }
 
@@ -504,11 +504,7 @@ export class BrowserCalls {
     const seconds = typeof params["seconds"] === "number" ? params["seconds"] : null;
     const shows = typeof params["text"] === "string" ? params["text"] : null;
     const goes = typeof params["text_gone"] === "string" ? params["text_gone"] : null;
-    if (shows === null && goes === null) {
-      if (seconds === null) return failure("invalid_arguments", "Say what to wait for.", "Pass text, text_gone or seconds.", "nothing_to_wait_for");
-      await Bun.sleep(seconds * 1000);
-      return true;
-    }
+    if (shows === null && goes === null) return failure("invalid_arguments", "Say what to wait for.", "Pass text or text_gone; for a pause, sleep in your own shell.", "nothing_to_wait_for");
     const until = Date.now() + (seconds ?? 30) * 1000;
     for (;;) {
       const { result } = await driver.client.send("Runtime.evaluate", { expression: "document.body ? document.body.innerText : ''", returnByValue: true }, tab.sessionId) as { result?: { value?: unknown } };

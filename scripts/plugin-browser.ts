@@ -59,7 +59,7 @@ export function browserWords(words: readonly string[]): { name: string; params: 
     }
     case "wait": {
       const seconds = flags["seconds"] === undefined ? undefined : Number(flags["seconds"]);
-      if (positional.length > 0 || !known("text", "gone", "seconds") || (seconds !== undefined && !Number.isInteger(seconds))) return "Usage: ovis browser wait [--text <text>] [--gone <text>] [--seconds <n>]";
+      if (positional.length > 0 || !known("text", "gone", "seconds") || (!flags["text"] && !flags["gone"]) || (seconds !== undefined && !Number.isInteger(seconds))) return "Usage: ovis browser wait --text <text> | --gone <text> [--seconds <most>]";
       return call("wait", { ...(flags["text"] ? { text: flags["text"] } : {}), ...(flags["gone"] ? { text_gone: flags["gone"] } : {}), ...(seconds !== undefined ? { seconds } : {}) });
     }
     case "screenshot":

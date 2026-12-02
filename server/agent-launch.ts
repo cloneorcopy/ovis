@@ -11,7 +11,7 @@ import { agentStartArgs } from "./claude-settings-file.ts";
 import type { ApprovalHub } from "./approvals/hub.ts";
 import type { CodexServers } from "./approvals/codex.ts";
 import { DSH_EFFORTS, launchArgsFault } from "../shared/launch-rules.ts";
-import { BROWSER_CDP_ENV, BROWSER_PANE_ID, BUILT_IN_BROWSER_TOOL, browserToolArgs, browserToolChoices, browserToolConfig, isBrowserToolAgent, takesMcpArgs, withBrowserToolArgs, type BuiltInBrowserLaunch } from "../shared/browser-tools.ts";
+import { BROWSER_CDP_ENV, BROWSER_PANE_ID, BUILT_IN_BROWSER_TOOL, TERMINAL_GRANT, browserToolArgs, browserToolChoices, browserToolConfig, isBrowserToolAgent, takesMcpArgs, withBrowserToolArgs, type BuiltInBrowserLaunch } from "../shared/browser-tools.ts";
 import { hcMachine } from "./herdr-core/runtime.ts";
 import { capabilities } from "./runtime/capabilities.ts";
 import { userHome } from "./user-home.ts";
@@ -246,15 +246,17 @@ export function forgetBuiltInBrowserToken(paneId: string): void {
 
 /**
  * Takes back the tokens of panes not in a snapshot asked for at `askedAt` (one that ended while the server was not running
- * heard no end). A token issued or moved since the snapshot was asked for is newer than it, and kept.
+ * heard no end): `paneIds`, the panes an agent runs in, keep theirs, and `live`, every pane, keeps a grant made for a
+ * pane's own processes (TERMINAL_GRANT). A token issued or moved since the snapshot was asked for is newer than it, and kept.
  */
-export function keepBuiltInBrowserTokens(paneIds: ReadonlySet<string>, askedAt: number): void {
+export function keepBuiltInBrowserTokens(paneIds: ReadonlySet<string>, askedAt: number, live: ReadonlySet<string> = paneIds): void {
   const host = browserTools?.builtIn;
   if (!host) return;
   const owners = builtInOwners(host.tokensDir);
   for (const { key, pane } of owners) {
     const at = builtInGrantedAt.get(key);
-    if (!paneIds.has(pane) && !builtInPending.has(key) && (at === undefined || at < askedAt)) dropBuiltInKey(host, key);
+    const kept = paneIds.has(pane) || (key.startsWith(`${TERMINAL_GRANT}-`) && live.has(pane));
+    if (!kept && !builtInPending.has(key) && (at === undefined || at < askedAt)) dropBuiltInKey(host, key);
   }
   // a token with no pane beside it is no launch's (the app answers none): it goes too
   const keys = new Set(owners.map(({ key }) => key));

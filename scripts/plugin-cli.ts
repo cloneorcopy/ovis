@@ -47,7 +47,7 @@ export const BROWSER_USAGE = [
   "ovis browser type <ref> [<text>] [--submit]",
   "ovis browser press <key>          (Enter, Tab, Escape, ArrowDown, a character, Control+a)",
   "ovis browser select <ref> <value>...",
-  "ovis browser wait [--text <text>] [--gone <text>] [--seconds <n>]",
+  "ovis browser wait --text <text> | --gone <text> [--seconds <most>]",
   "ovis browser screenshot [--full-page]",
   "ovis browser tabs [list | new [<url>] | select <tab> | close [<tab>]]",
   "ovis browser back",

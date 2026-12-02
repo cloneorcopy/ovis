@@ -121,7 +121,7 @@ const descriptions: Record<keyof typeof FAP_CALL_SCHEMAS, string> = {
   ovis_browser_click: "Click an element by its ref from your last snapshot.", ovis_browser_hover: "Move the mouse over an element by its ref.",
   ovis_browser_type: "Replace what a field holds with text (submit: press Enter after).", ovis_browser_press: "Press a key or chord, such as Enter or Control+a.",
   ovis_browser_select: "Choose options of a select element by their values or labels.",
-  ovis_browser_wait: "Wait until a text shows or goes away on the page (at most 30 s), or for some seconds.",
+  ovis_browser_wait: "Wait until a text shows or goes away on the page (at most 30 s).",
   ovis_browser_screenshot: "Take a PNG of your current tab: written to a file whose path is answered.",
   ovis_browser_tabs: "List, open, select or close your own tabs in the Ovis browser.",
   ovis_browser_evaluate: "Run a JavaScript expression in your current tab and answer its JSON value.",

@@ -43,7 +43,7 @@ import { untrusted } from "./turns.ts";
 import { enqueue, keySent, markRefused, markSent, pending, queueAhead, queuedAs, queuedEntry, sentAs, type QueuedSend } from "./send-queue.ts";
 import { OWNER_LABEL } from "../herdr-core/layout-ops.ts";
 import type { BrowserCaller, BrowserCalls } from "./browser-calls.ts";
-import { BROWSER_CDP_ENV, BROWSER_TOOL_SERVER, BUILT_IN_BROWSER_TOOL, browserToolCommand, type BuiltInBrowserLaunch } from "../../shared/browser-tools.ts";
+import { BROWSER_CDP_ENV, BROWSER_TOOL_SERVER, TERMINAL_GRANT, BUILT_IN_BROWSER_TOOL, browserToolCommand, type BuiltInBrowserLaunch } from "../../shared/browser-tools.ts";
 
 /** event streams one run may hold open at once */
 const STREAMS_PER_RUN = 4;
@@ -426,13 +426,13 @@ export class AgentToolHub {
     try {
       const proof = await provePane(peer, hint, this.options.panes ?? hcPanes);
       if (!proof || !stillIn(peer, proof.key)) return outside;
-      return await this.browse({ pane: proof.key.pane, kind: "terminal" }, verb, args);
+      return await this.browse({ pane: proof.key.pane, kind: TERMINAL_GRANT }, verb, args);
     } finally { peer.close(); }
   }
   /** the pane a run's browser calls act for: none for what another PC's agent opened here, which reaches no browser of this PC */
   private browserCaller(run: Run): BrowserCaller | null {
     if (run.harness === PEER_RUN || !run.self || run.started_by && this.runs.run(run.started_by)?.harness === PEER_RUN) return null;
-    return { pane: run.self, kind: run.harness === PANE_RUN ? "terminal" : run.harness };
+    return { pane: run.self, kind: run.harness === PANE_RUN ? TERMINAL_GRANT : run.harness };
   }
   private async browse(caller: BrowserCaller | null, verb: string, args: unknown): Promise<object> {
     const problem = callProblem(verb, args);
