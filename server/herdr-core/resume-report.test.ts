@@ -46,13 +46,23 @@ describe("resumeReport", () => {
 });
 
 describe("claudeResumeArgv", () => {
+  const there = () => true;
   it("keeps how Ovis started it and opens the session it shows now instead of the one it started with", () => {
-    expect(claudeResumeArgv(["claude", "--settings", "/state/hooks.json", "--model", "opus", "--permission-mode", "plan", "--session-id", "0b0b0b0b-0000-4000-8000-000000000000", "--", "first prompt"], SESSION))
+    expect(claudeResumeArgv(["claude", "--settings", "/state/hooks.json", "--model", "opus", "--permission-mode", "plan", "--session-id", "0b0b0b0b-0000-4000-8000-000000000000", "--", "first prompt"], SESSION, there))
       .toEqual(["claude", "--settings", "/state/hooks.json", "--model", "opus", "--permission-mode", "plan", "--resume", SESSION]);
-    expect(claudeResumeArgv(["/home/me/.local/bin/claude", "-r", "old", "--fork-session", "--continue", "--mcp-config", "/a.json", "/b.json", "--verbose"], SESSION))
+    expect(claudeResumeArgv(["/home/me/.local/bin/claude", "-r", "old", "--fork-session", "--continue", "--mcp-config", "/a.json", "/b.json", "--verbose"], SESSION, there))
       .toEqual(["/home/me/.local/bin/claude", "--mcp-config", "/a.json", "/b.json", "--verbose", "--resume", SESSION]);
+    // a Claude told to answer a last unanswered message on resume would send it again
+    expect(claudeResumeArgv(["claude", "--reply-on-resume", "--model", "opus"], SESSION, there)).toEqual(["claude", "--model", "opus", "--resume", SESSION]);
     expect(claudeResumeArgv(["/usr/bin/node", "/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js", "--resume=old"], SESSION))
       .toEqual(["/usr/bin/node", "/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js", "--resume", SESSION]);
+  });
+
+  it("leaves out a settings or MCP file gone since, without which Claude would not start", () => {
+    const gone = (path: string) => !path.startsWith("/gone/");
+    expect(claudeResumeArgv(["claude", "--settings", "/gone/hooks.json", "--mcp-config", "/a.json", "/gone/b.json", "--settings={\"x\":1}", "--model", "opus"], SESSION, gone))
+      .toEqual(["claude", "--mcp-config", "/a.json", "--settings={\"x\":1}", "--model", "opus", "--resume", SESSION]);
+    expect(claudeResumeArgv(["claude", "--settings=/gone/hooks.json", "--mcp-config", "/gone/a.json"], SESSION, gone)).toEqual(["claude", "--resume", SESSION]);
   });
 
   it("starts a program whose path changes with its version, or its title, by name", () => {
@@ -61,7 +71,8 @@ describe("claudeResumeArgv", () => {
   });
 
   it("brings back no subcommand, print run, background job or unsaved session", () => {
-    for (const argv of [["claude", "attach", "0123abcd"], ["claude", "-p", "hi"], ["claude", "--bg"], ["claude", "--no-session-persistence"], ["claude", "mcp", "list"], ["claude", "-w"], ["claude", "-cd"]]) {
+    // `--append-system-prompt ""` as hc lists it, without the empty word: the next option would be read as its value
+    for (const argv of [["claude", "attach", "0123abcd"], ["claude", "-p", "hi"], ["claude", "--bg"], ["claude", "--no-session-persistence"], ["claude", "mcp", "list"], ["claude", "-w"], ["claude", "-cd"], ["claude", "--append-system-prompt", "--continue"]]) {
       expect(claudeResumeArgv(argv, SESSION), argv.join(" ")).toBeNull();
     }
     expect(claudeResumeArgv(["claude"], "not-a-session")).toBeNull();
@@ -96,13 +107,28 @@ describe("agentResume", () => {
   const read = { claude: async () => SESSION, codex: async () => THREAD };
 
   it("opens the conversation each agent shows now", async () => {
-    expect(await agentResume(claudeFront, read)).toEqual({ key: `claude:${SESSION}`, argv: ["claude", "--model", "opus", "--resume", SESSION] });
-    expect(await agentResume(codexFront, read)).toEqual({ key: `codex:${THREAD}`, argv: ["codex", "resume", "-m", "gpt-6", THREAD] });
+    expect(await agentResume(claudeFront, null, read)).toEqual({ key: `claude:${SESSION}`, argv: ["claude", "--model", "opus", "--resume", SESSION] });
+    expect(await agentResume(codexFront, null, read)).toEqual({ key: `codex:${THREAD}`, argv: ["codex", "resume", "-m", "gpt-6", THREAD] });
+    // macOS's native build: its version as the name, "Claude" as its title
+    const native = { ...claudeFront, foreground: { ...claudeFront.foreground, name: "2.1.999", argv: ["Claude"] } };
+    expect(await agentResume(native, null, read)).toEqual({ key: `claude:${SESSION}`, argv: ["claude", "--resume", SESSION] });
   });
 
-  it("reports nothing for a conversation it cannot tell, or another program", async () => {
-    expect(await agentResume(claudeFront, { ...read, claude: async () => null })).toBeNull();
-    expect(await agentResume(terminal("t3", 30, { pid: 31, argv: ["omo"] }) as FrontedTerminal, read)).toBeNull();
+  it("carries a store the process names in its own environment, which the terminal brought back may not have", async () => {
+    let home: string | undefined;
+    const reading = { ...read, codex: async (_: FrontedTerminal, at: string | undefined) => { home = at; return THREAD; } };
+    expect(await agentResume(claudeFront, ["CLAUDE_CONFIG_DIR=/profiles/work"], reading))
+      .toEqual({ key: `claude:${SESSION}`, argv: ["/usr/bin/env", "CLAUDE_CONFIG_DIR=/profiles/work", "claude", "--model", "opus", "--resume", SESSION] });
+    expect(await agentResume(codexFront, ["CODEX_HOME=/profiles/codex"], reading))
+      .toEqual({ key: `codex:${THREAD}`, argv: ["/usr/bin/env", "CODEX_HOME=/profiles/codex", "codex", "resume", "-m", "gpt-6", THREAD] });
+    expect(home).toBe("/profiles/codex");
+    expect(await agentResume(claudeFront, ["CLAUDE_CONFIG_DIR=relative"], reading)).toBe("unknown");
+  });
+
+  it("tells a conversation it cannot tell from another program, which it leaves to report its own", async () => {
+    expect(await agentResume(claudeFront, null, { ...read, claude: async () => null })).toBe("unknown");
+    expect(await agentResume(terminal("t4", 40, { pid: 41, argv: ["claude", "-p", "hi"] }) as FrontedTerminal, null, read)).toBe("unknown");
+    expect(await agentResume(terminal("t3", 30, { pid: 31, argv: ["omo"] }) as FrontedTerminal, null, read)).toBeNull();
   });
 });
 
@@ -112,7 +138,7 @@ describe("ResumeReports", () => {
     const writes: { tty: string; pid: string; argv?: string[]; clear?: string }[] = [];
     const ttys = new Map<number, string>([[10, "/dev/pts/1"], [11, "/dev/pts/1"], [12, "/dev/pts/1"], [20, "/dev/pts/2"], [21, "/dev/pts/2"], [30, "/dev/pts/3"], [31, "/dev/pts/9"]]);
     const processes: ResumeProcesses = {
-      token: async () => TOKEN,
+      environ: async () => [`OSC7577_TOKEN=${TOKEN}`],
       tty: async (pid) => ttys.get(pid) ?? null,
       write: (tty, text) => {
         const { pairs, signed } = parsed(text);
@@ -123,8 +149,11 @@ describe("ResumeReports", () => {
     };
     let sessions: Record<string, string> = {};
     const reports = new ResumeReports({
-      hc: { hello: async () => ({ version, core: { id: "c", name: "pc" }, methods: [], features: [] }), call: (async () => ({ terminals })) as never },
-      resumeOf: async (found) => sessions[found.address] ? { key: sessions[found.address]!, argv: ["claude", "--resume", sessions[found.address]!] } : null,
+      hc: {
+        hello: async () => ({ version, core: { id: "c", name: "pc" }, methods: [], features: [] }),
+        call: (async (method: string, params: { terminal?: string }) => method === "terminal.get" ? terminals.find((one) => one.address === params.terminal) : { terminals }) as never,
+      },
+      resumeOf: async (found) => sessions[found.address] === "?" ? "unknown" : sessions[found.address] ? { key: sessions[found.address]!, argv: ["claude", "--resume", sessions[found.address]!] } : null,
       processes,
       now: () => 1796217040_000,
     });
@@ -147,22 +176,61 @@ describe("ResumeReports", () => {
     expect(writes.slice(1)).toEqual([{ tty: "/dev/pts/1", pid: "11", argv: ["claude", "--resume", "b"] }, { tty: "/dev/pts/1", pid: "12", argv: ["claude", "--resume", "b"] }]);
   });
 
-  it("reports nothing to a core older than 0.1.23, a terminal not kept, or a process on another terminal", async () => {
-    for (const [version, listed] of [["0.1.22", [t1]], ["0.1.23", [{ ...t1, keep: false }]], ["0.1.23", [terminal("t3", 30, { pid: 31, argv: ["claude"] })]]] as const) {
+  it("reports nothing to a core older than 0.1.23, a terminal not kept, a process on another terminal, or another machine's", async () => {
+    for (const [version, listed] of [["0.1.22", [t1]], ["0.1.23", [{ ...t1, keep: false }]], ["0.1.23", [terminal("t3", 30, { pid: 31, argv: ["claude"] })]], ["0.1.23", [{ ...t1, address: "lab/t1" }]]] as const) {
       const { reports, writes, show } = setup(version, [...listed]);
-      show({ t1: "a", t3: "a" });
+      show({ t1: "a", t3: "a", "lab/t1": "a" });
       await reports.sweep();
       expect(writes, version).toEqual([]);
     }
   });
 
-  it("never brings one conversation back in two terminals: a report already made is taken back", async () => {
+  it("never brings one conversation back in two terminals: what either reported is taken back, once", async () => {
     const { reports, writes, show, list } = setup("0.1.23", [t1]);
     show({ t1: "a", t2: "a" });
     await reports.sweep();
     list([t1, t2]);
     await reports.sweep();
     await reports.sweep();
+    expect(writes).toEqual([{ tty: "/dev/pts/1", pid: "11", argv: ["claude", "--resume", "a"] }, { tty: "/dev/pts/1", pid: "11", clear: "1" }, { tty: "/dev/pts/2", pid: "21", clear: "1" }]);
+  });
+
+  it("takes back a report whose conversation can no longer be told, and one an earlier run may have made", async () => {
+    // regression: a Codex that went to /new kept its report of the thread it had left, which a loss then opened
+    const { reports, writes, show } = setup("0.1.23", [t1]);
+    show({ t1: "a" });
+    await reports.sweep();
+    show({ t1: "?" });
+    await reports.sweep();
+    await reports.sweep();
     expect(writes).toEqual([{ tty: "/dev/pts/1", pid: "11", argv: ["claude", "--resume", "a"] }, { tty: "/dev/pts/1", pid: "11", clear: "1" }]);
+    const restarted = setup("0.1.23", [t1]);
+    restarted.show({ t1: "?" });
+    await restarted.reports.sweep();
+    expect(restarted.writes).toEqual([{ tty: "/dev/pts/1", pid: "11", clear: "1" }]);
+  });
+
+  it("arms a conversation that moved to another terminal only once the first one let it go", async () => {
+    const { reports, writes, show, list } = setup("0.1.23", [t2, t1]);
+    show({ t1: "a", t2: "b" });
+    await reports.sweep();
+    // t2 now shows a, t1 moved on to c: t1's change goes through before t2 takes a, whatever the order listed
+    show({ t1: "c", t2: "a" });
+    await reports.sweep();
+    expect(writes.slice(2)).toEqual([{ tty: "/dev/pts/1", pid: "11", argv: ["claude", "--resume", "c"] }, { tty: "/dev/pts/2", pid: "21", argv: ["claude", "--resume", "a"] }]);
+    // t1's process gone: its report went with it, and t2 may take c
+    list([t2]);
+    show({ t2: "c" });
+    await reports.sweep();
+    expect(writes.at(-1)).toEqual({ tty: "/dev/pts/2", pid: "21", argv: ["claude", "--resume", "c"] });
+  });
+
+  it("writes nothing once stopped, a sweep still running included", async () => {
+    const { reports, writes, show } = setup("0.1.23", [t1]);
+    show({ t1: "a" });
+    const sweeping = reports.sweep();
+    reports.stop();
+    await sweeping;
+    expect(writes).toEqual([]);
   });
 });

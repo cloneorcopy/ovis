@@ -124,6 +124,22 @@ describe("an agent an earlier run of the server started", () => {
   });
 });
 
+describe("a launch's own files through a restart", () => {
+  it("keeps the settings file of a launch taken up again, which a Claude hc brings back starts with, and drops the others'", () => {
+    const { hub, root } = hubIn();
+    const settingsOf = (args: string[]) => args[args.indexOf("--settings") + 1]!;
+    const kept = settingsOf(hub.launchArgs("claude", "p1", ["--model", "opus"], CLAUDE_HOOK_MIN_VERSION)!);
+    const forgotten = settingsOf(hub.launchArgs("claude", "p2", ["--model", "haiku"], CLAUDE_HOOK_MIN_VERSION)!);
+    hub.forget("p2");
+    hub.stop();
+    const again = new ApprovalHub(join(root, "h"), [fake, claudeApprovals]);
+    started.push(again);
+    again.resume();
+    // regression: the restart's listen removed every settings file, so `claude --settings <it> --resume` exited at once
+    expect({ kept: existsSync(kept), forgotten: existsSync(forgotten) }).toEqual({ kept: true, forgotten: false });
+  });
+});
+
 describe("where the hub listens", () => {
   it("is a socket in its own folder, and on Windows a named pipe whose name no other hub has", () => {
     expect(hubAddress("/state/h", "linux")).toBe(join("/state/h", "hub.sock"));
