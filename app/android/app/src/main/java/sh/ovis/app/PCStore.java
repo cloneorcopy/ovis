@@ -701,7 +701,12 @@ final class PCStore {
         try {
             health = fetch(origin + "/api/health?scope=bridge", cookiesFor, deadline);
         } catch (IOException failed) {
-            return new Check(failureKind(failed, deadline), String.valueOf(failed.getMessage()));
+            String kind = failureKind(failed, deadline);
+            // A network that filters TLS fingerprints answers this Java stack with a reset that reads
+            // as "no answer", while the WebView's own TLS stack reaches the same address. Leave that
+            // address to the WebView instead of rejecting it here.
+            if ("no-answer".equals(kind) && reset(failed)) kind = "unsure";
+            return new Check(kind, String.valueOf(failed.getMessage()));
         }
         if (health.status >= 300 && health.status < 400) return new Check("in-front", null);
         if (health.status == 200 && (answersAsServer(health.body) || hostedApp(health.body))) return new Check("ovis", null);
@@ -758,6 +763,15 @@ final class PCStore {
             if (cause instanceof java.net.NoRouteToHostException || message.contains("UNREACH") || message.contains("No route")) return "no-answer";
         }
         return "refused";
+    }
+
+    /** Whether the connection was cut after it was made, rather than refused or left unanswered. */
+    private static boolean reset(IOException failed) {
+        for (Throwable cause = failed; cause != null; cause = cause.getCause()) {
+            String message = String.valueOf(cause.getMessage()).toLowerCase(java.util.Locale.ROOT);
+            if (message.contains("reset") || message.contains("broken pipe") || message.contains("aborted")) return true;
+        }
+        return false;
     }
 
     private static final class Answer {
