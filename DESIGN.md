@@ -3626,11 +3626,12 @@ Alert rows of the table above from the `--droplet-*` roles in `src/styles.css`.
   **Keep watching** (`계속 보기`) in the holder line, and ends after 30; why a watch ended is one line
   under the header. Same idea as the Claude app's computer-use view: the agent's screen beside the
   conversation, watched, not driven.
-- Settings → Browser, an agent's browser tool row shows no start command: Ovis fills the endpoint and token in
-  at each launch, so a copied command cannot work, and a person who pasted one into an agent typed in a terminal
-  was misled. One `.settings-condition` line takes its place: only agents started with Ovis's **+** get the tool,
-  and the agent's own command (`claude`, `codex`) typed in a terminal does not; nothing can add it there without
-  changing the agent's own settings, which Ovis never does.
+- Settings → Browser, an agent's browser tool row shows no start command: Ovis adds the tool only to an agent
+  it starts (the built-in browser's with an endpoint and token it fills in then), so a copied command did
+  nothing, and a person who pasted one into an agent typed in a terminal was misled. One `.settings-condition`
+  line takes its place: agents Ovis starts (**+**, **New worktree**) get the tool, and the agent's own command
+  (`claude`, `codex`) typed in a terminal does not; nothing can add it there without changing the agent's own
+  settings, which Ovis never does.
 - With **Ovis built-in browser** chosen, a second `.settings-condition` line says how many of that agent's
   running launches hold the browser now
   (read from main when the row opens and when the window comes back to the front, never polled), or
