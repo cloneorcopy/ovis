@@ -178,6 +178,22 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
 - A PC can require approval before a new account device connects. Allow it on that PC or on
   an older device of the account. The switch is off by default.
   ([#5167](https://github.com/devswha/ovis/pull/5167))
+- A Mac or Windows PC that runs Ovis without the desktop app runs its agents' Ovis browser too, with the
+  PC's own Chrome or Edge. A PC with neither offers to download Chrome for Testing once, in Settings →
+  Browser.
+  ([#5146](https://github.com/devswha/ovis/pull/5146))
+- A Linux PC that runs Ovis without the desktop app runs a built-in browser of its own for the agents
+  Ovis starts there, with the PC's Chrome, Chromium or Edge and no window: turn it on in Settings →
+  Browser → Built-in browser. The right panel lists the agents' tabs of that PC, each with a small
+  picture of the page.
+  ([#5146](https://github.com/devswha/ovis/pull/5146))
+- From your phone or another PC, watch an agent's tab of that browser live and take control of it:
+  clicks, typing (Korean and other composed input included), copy and paste, and files for the
+  page's file picker. The agent waits while you hold the tab and goes on once you stop.
+  ([#5146](https://github.com/devswha/ovis/pull/5146))
+- What an agent's tab downloads stays on that PC and is listed under Results in the right panel,
+  where any device that may read the PC's files can save it.
+  ([#5146](https://github.com/devswha/ovis/pull/5146))
 
 ### Changed
 - Add a connection shows each thing in one place: the six-digit code under **Pair with a code**, made
