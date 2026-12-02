@@ -11,8 +11,11 @@ type Json = Record<string, unknown>;
 
 /** the words after `ovis browser` as one call and its parameters, or why they are not one */
 export function browserWords(words: readonly string[]): { name: string; params: Json; json: boolean } | string {
-  const json = words.includes("--json");
-  const [verb, ...rest] = words.filter((word) => word !== "--json");
+  // --json is a flag only before `--`: after it, a word is typed as it is
+  const end = words.indexOf("--");
+  const before = end < 0 ? words : words.slice(0, end);
+  const json = before.includes("--json");
+  const [verb, ...rest] = [...before.filter((word) => word !== "--json"), ...(end < 0 ? [] : words.slice(end))];
   const flags: Json = {};
   const positional: string[] = [];
   const valued = new Set(["--button", "--text", "--gone", "--seconds"]);
@@ -81,6 +84,10 @@ export function browserWords(words: readonly string[]): { name: string; params: 
 const shown = (value: unknown): unknown => typeof value === "object" && value !== null && (value as Json)["untrusted"] === true ? (value as Json)["text"] : value;
 
 export async function runBrowser(words: readonly string[]): Promise<number> {
+  if (process.platform === "win32") {
+    console.log(JSON.stringify({ kind: "error", error: { code: "unsupported", message: "ovis browser does not work on Windows yet: a shell there cannot reach Ovis's agent tools. An agent Ovis starts on Windows gets no Ovis browser either.", next_action: "Do not retry on this PC.", details: { op: "ovis_browser", ovis_code: "not_on_windows" } } }));
+    return 1;
+  }
   const parsed = browserWords(words);
   if (typeof parsed === "string") {
     console.log(JSON.stringify({ kind: "error", error: { code: "invalid_arguments", message: parsed } }));

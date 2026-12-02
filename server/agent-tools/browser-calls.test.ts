@@ -57,18 +57,23 @@ describe("keys and addresses", () => {
     expect(keyEvents("Shift+A")?.[0]).toMatchObject({ type: "keyDown", modifiers: 8, text: "A" });
     expect(keyEvents("Hyper+a")).toBeNull();
     expect(keyEvents("NotAKey")).toBeNull();
+    expect(keyEvents("+")?.[0]).toMatchObject({ key: "+", text: "+", modifiers: 0 });
+    expect(keyEvents("Control++")?.[0]).toMatchObject({ key: "+", modifiers: 2 });
   });
 
   it("adds the scheme a typed address leaves out", () => {
     expect(webAddress("example.com/a")).toBe("https://example.com/a");
     expect(webAddress("localhost:3000")).toBe("http://localhost:3000");
     expect(webAddress("http://x.test")).toBe("http://x.test");
+    expect(webAddress("example.com:8080/x")).toBe("https://example.com:8080/x");
+    expect(webAddress("about:blank")).toBe("about:blank");
   });
 });
 
 /** a browser of one page with a Save button, behind a real endpoint: what each connection sent, and its grant */
 function fakeBrowser() {
   const tabs: { id: string; url: string }[] = [];
+  const viewport = { clientWidth: 1000, clientHeight: 1000 };
   const sent: { grant: string; command: CdpCommand }[] = [];
   const back: CdpBack = {
     version: async () => ({ product: "Fake", userAgent: "Fake", jsVersion: "0" }),
@@ -81,7 +86,9 @@ function fakeBrowser() {
         switch (command.method) {
           case "Target.getTargets": return { targetInfos: tabs.map((tab) => ({ targetId: tab.id, type: "page", url: tab.url, title: "" })) };
           case "Target.createTarget": {
-            if (String(params["url"]).includes("blocked")) throw new Error("That address was not opened: it is blocked, not a web address, failed to load, or you have the most tabs there may be.");
+            // the server browser's refusal, and the desktop app's, which names every reason at once
+            if (String(params["url"]).includes("blocked")) throw new Error("That address is blocked or is not a web address.");
+            if (String(params["url"]).includes("refused")) throw new Error("That address was not opened: it is blocked, not a web address, failed to load, or you have the most tabs there may be.");
             tabs.push({ id: `tab${tabs.length + 1}`, url: String(params["url"]) });
             return { targetId: tabs.at(-1)!.id };
           }
@@ -89,6 +96,8 @@ function fakeBrowser() {
           case "Runtime.evaluate": return { result: { value: String(params["expression"]).includes("readyState") ? "complete" : { url: tabs.at(-1)?.url, title: "Shop" } } };
           case "Accessibility.getFullAXTree": return { nodes: ax([{ role: { value: "RootWebArea" }, childIds: ["1"] }, { parentId: "0", role: { value: "button" }, name: { value: "Save" }, backendDOMNodeId: 42 }]) };
           case "DOM.getContentQuads": return { quads: [[10, 20, 30, 20, 30, 40, 10, 40]] };
+          case "Page.getLayoutMetrics": return { cssLayoutViewport: viewport };
+          case "Page.getFrameTree": return { frameTree: { frame: { id: "main" } } };
           case "Page.captureScreenshot": return { data: Buffer.from("png").toString("base64") };
           case "Page.enable": case "DOM.scrollIntoViewIfNeeded": case "Input.dispatchMouseEvent": return {};
           default: throw new Error(`${command.method} is not offered.`);
@@ -96,7 +105,7 @@ function fakeBrowser() {
       },
     }),
   };
-  return { back, tabs, sent };
+  return { back, tabs, sent, viewport };
 }
 
 describe("the browser calls, through the browser's endpoint", () => {
@@ -108,6 +117,7 @@ describe("the browser calls, through the browser's endpoint", () => {
   beforeEach(async () => {
     browser.tabs.length = 0;
     browser.sent.length = 0;
+    Object.assign(browser.viewport, { clientWidth: 1000, clientHeight: 1000 });
     asked = [];
     refusal = null;
     door = new CdpDoor(() => browser.back, tokens(), join(state, "cdp.json"));
@@ -131,15 +141,37 @@ describe("the browser calls, through the browser's endpoint", () => {
     expect(asked).toEqual([caller, caller]);
   });
 
-  it("acts on no element a ref of an older outline names", async () => {
+  it("acts on no element a ref of an older outline names, as refs are never given twice", async () => {
     await calls.call(caller, "ovis_browser_open", { url: "https://example.com" });
-    expect(await calls.call(caller, "ovis_browser_click", { ref: "e2" })).toMatchObject({ kind: "error", error: { code: "not_found", details: { ovis_code: "stale_ref" } } });
+    expect(await calls.call(caller, "ovis_browser_snapshot", {})).toMatchObject({ snapshot: { text: "- button \"Save\" [ref=e2]" } });
+    expect(await calls.call(caller, "ovis_browser_click", { ref: "e1" })).toMatchObject({ kind: "error", error: { code: "not_found", details: { ovis_code: "stale_ref" } } });
+    expect(browser.sent.some(({ command }) => command.method.startsWith("Input."))).toBe(false);
+  });
+
+  it("clicks the part of an element inside the viewport", async () => {
+    await calls.call(caller, "ovis_browser_open", { url: "https://example.com" });
+    browser.viewport.clientWidth = 20;
+    await calls.call(caller, "ovis_browser_click", { ref: "e1" });
+    expect(browser.sent.find(({ command }) => command.method === "Input.dispatchMouseEvent")?.command.params).toEqual({ type: "mouseMoved", x: 15, y: 30 });
+  });
+
+  it("does nothing for a call whose caller gave up, or that the person turned off, while it waited its turn", async () => {
+    await calls.call(caller, "ovis_browser_open", { url: "https://example.com" });
+    const gaveUp = new AbortController();
+    gaveUp.abort();
+    expect(await calls.call(caller, "ovis_browser_click", { ref: "e1" }, gaveUp.signal)).toMatchObject({ error: { details: { ovis_code: "given_up" } } });
+    const first = calls.call(caller, "ovis_browser_snapshot", {});
+    const queued = calls.call(caller, "ovis_browser_click", { ref: "e1" });
+    refusal = "off";
+    await first;
+    expect(await queued).toMatchObject({ error: { details: { ovis_code: "browser_off" } } });
     expect(browser.sent.some(({ command }) => command.method.startsWith("Input."))).toBe(false);
   });
 
   it("tells a blocked address and a call with no tab open as their own refusals", async () => {
     expect(await calls.call(caller, "ovis_browser_snapshot", {})).toMatchObject({ kind: "error", error: { code: "not_found", details: { ovis_code: "no_tab" } } });
     expect(await calls.call(caller, "ovis_browser_open", { url: "https://blocked.test" })).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "blocked" } } });
+    expect(await calls.call(caller, "ovis_browser_open", { url: "https://refused.test" })).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "not_opened" } } });
   });
 
   it("stops at once when the pane's token is taken back", async () => {
@@ -150,10 +182,10 @@ describe("the browser calls, through the browser's endpoint", () => {
 
   it("answers the grant's refusal, and counts every call against the pane's minute", async () => {
     refusal = "off";
-    expect(await calls.call(caller, "ovis_browser_snapshot", {}, 0)).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "browser_off" } } });
-    for (let i = 1; i < BROWSER_CALLS_PER_MINUTE; i++) await calls.call(caller, "ovis_browser_snapshot", {}, i);
-    expect(await calls.call(caller, "ovis_browser_snapshot", {}, 500)).toMatchObject({ kind: "error", error: { details: { ovis_code: "rate_limited" } } });
-    expect(await calls.call({ pane: "t8", kind: "terminal" }, "ovis_browser_snapshot", {}, 500)).toMatchObject({ error: { details: { ovis_code: "browser_off" } } });
+    expect(await calls.call(caller, "ovis_browser_snapshot", {}, undefined, 0)).toMatchObject({ kind: "error", error: { code: "scope_denied", details: { ovis_code: "browser_off" } } });
+    for (let i = 1; i < BROWSER_CALLS_PER_MINUTE; i++) await calls.call(caller, "ovis_browser_snapshot", {}, undefined, i);
+    expect(await calls.call(caller, "ovis_browser_snapshot", {}, undefined, 500)).toMatchObject({ kind: "error", error: { details: { ovis_code: "rate_limited" } } });
+    expect(await calls.call({ pane: "t8", kind: "terminal" }, "ovis_browser_snapshot", {}, undefined, 500)).toMatchObject({ error: { details: { ovis_code: "browser_off" } } });
   });
 
   it("writes a screenshot only the user can read and names it", async () => {
@@ -174,17 +206,19 @@ describe("who calls the browser, as the hub tells it", () => {
     refusal = null;
     setting = { level: "off", depth: 1, harnesses: [] };
     const browserCalls = new BrowserCalls({ grant: (who) => { asked.push(who); return "off"; }, refusal: () => refusal, shots: join(state, "shots") });
-    hub = new AgentToolHub({ dir: join(state, "agent-tools"), setting: () => setting, acp: new AcpChildren(join(state, "acp")), resolve: () => null, browserCalls,
+    hub = new AgentToolHub({ dir: join(state, "agent-tools"), setting: () => setting, acp: new AcpChildren(join(state, "acp")), resolve: () => null, browserCalls, paneAgent: async (pane) => pane === "t9" ? "codex" : null,
       panes: { list: async () => terminals, get: async (address) => terminals.find((t) => t.address === address) ?? null } });
     hub.listen();
   });
   afterEach(() => hub.close());
 
-  describe.skipIf(process.platform !== "linux")("from a pane hc started", () => {
-    it("reaches the browser as the proved pane, with agent calls off", async () => {
+  describe.skipIf(process.platform === "win32")("from a pane hc started", () => {
+    it("reaches the browser as the proved pane, with agent calls off, naming the pane's birth and its agent", async () => {
       const { reply } = await inPane("t7", ["call", "ovis_browser_snapshot", "--params", "{}"]);
       expect(reply).toMatchObject({ kind: "error", error: { details: { ovis_code: "browser_off" } } });
-      expect(asked).toEqual([{ pane: "t7", kind: "terminal" }]);
+      expect(asked).toEqual([{ pane: "t7", kind: "terminal", born: expect.any(Number) }]);
+      await inPane("t9", ["call", "ovis_browser_snapshot", "--params", "{}"]);
+      expect(asked.at(-1)).toMatchObject({ pane: "t9", kind: "terminal", agent: "codex" });
     });
 
     it("refuses a process in no pane before the browser hears of it", async () => {

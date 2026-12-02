@@ -119,6 +119,8 @@ interface Options extends ViewOptions {
   readonly browser?: { issue: (kind: string) => (BuiltInBrowserLaunch & { key: string; bind: (pane: string) => void }) | null; drop: (key: string) => void };
   /** the browser calls (`ovis_browser_*`), answered for the pane a run or a proved process is in; none where this PC offers no browser */
   readonly browserCalls?: BrowserCalls;
+  /** the agent detected in a pane now (the session's snapshot), whose Browser tool choice a pane's browser calls follow */
+  readonly paneAgent?: (pane: string) => Promise<string | null>;
 }
 const PANE_CALL_FIELDS = new Set(["contract", "id", "principal", "pane_hint", "verb", "args"]);
 const hcPanes: PaneReader = {
@@ -390,7 +392,7 @@ export class AgentToolHub {
     if (verb !== "scope" && !valid) return refuse("bad_request", "Invalid or unexpected argument.");
     if (this.closed) return refuse("unavailable", "The Ovis server did not answer.");
     // the browser calls start and send to no agent: the Built-in browser setting is their switch, not this one's
-    if (contract === FAP_FACE && browserCall(verb)) return this.paneBrowse(verb, args, hint as string | undefined, socket);
+    if (contract === FAP_FACE && browserCall(verb)) return this.paneBrowse(verb, args, hint as string | undefined, socket, signal);
     if (this.setting.level === "off") return refuse("tools_off", "Agent tools are off.");
     if (this.setting.level !== "start") return refuse("not_granted", "Let agents call other agents is off in Ovis.");
     const began = this.now();
@@ -419,14 +421,15 @@ export class AgentToolHub {
    * A browser call from a pane hc started (browser-calls.ts): the pane is proved as for any pane call, and only the
    * pane is the caller, so a pane Ovis manages may call too (its token run is the same pane).
    */
-  private async paneBrowse(verb: string, args: unknown, hint: string | undefined, socket: Socket): Promise<object> {
+  private async paneBrowse(verb: string, args: unknown, hint: string | undefined, socket: Socket, signal: AbortSignal): Promise<object> {
     const peer = socketPeer(socket);
     const outside = fail("scope_denied", "This process is not in one of this PC's herdr-core panes.", "Do not retry: run it in a terminal of Ovis on this PC.", { ovis_code: "not_granted" });
     if (!peer) return outside;
     try {
       const proof = await provePane(peer, hint, this.options.panes ?? hcPanes);
       if (!proof || !stillIn(peer, proof.key)) return outside;
-      return await this.browse({ pane: proof.key.pane, kind: TERMINAL_GRANT }, verb, args);
+      const agent = await this.options.paneAgent?.(proof.key.pane).catch(() => null) ?? null;
+      return await this.browse({ pane: proof.key.pane, kind: TERMINAL_GRANT, born: proof.key.created_ms, ...(agent ? { agent } : {}) }, verb, args, signal);
     } finally { peer.close(); }
   }
   /** the pane a run's browser calls act for: none for what another PC's agent opened here, which reaches no browser of this PC */
@@ -434,15 +437,15 @@ export class AgentToolHub {
     if (run.harness === PEER_RUN || !run.self || run.started_by && this.runs.run(run.started_by)?.harness === PEER_RUN) return null;
     return { pane: run.self, kind: run.harness === PANE_RUN ? TERMINAL_GRANT : run.harness };
   }
-  private async browse(caller: BrowserCaller | null, verb: string, args: unknown): Promise<object> {
+  private async browse(caller: BrowserCaller | null, verb: string, args: unknown, signal: AbortSignal): Promise<object> {
     const problem = callProblem(verb, args);
     if (problem) return problem;
     if (!caller || !this.options.browserCalls) return fail("unsupported", `Ovis does not offer ${verb} to this agent here.`, "Do not retry.", { op: verb });
-    return this.options.browserCalls.call(caller, verb, args as Record<string, unknown>);
+    return this.options.browserCalls.call(caller, verb, args as Record<string, unknown>, signal);
   }
   private async act(run: Run, auth: () => unknown, deny: () => Refusal, contract: Contract, verb: unknown, args: unknown, signal: AbortSignal, began: number): Promise<object> {
     // counted by the browser's own limit, not this one: a page is read and acted on in many small steps
-    if (contract === FAP_FACE && browserCall(verb)) return this.browse(this.browserCaller(run), verb, args);
+    if (contract === FAP_FACE && browserCall(verb)) return this.browse(this.browserCaller(run), verb, args, signal);
     if (!this.runs.takeCall(run.id, this.now())) return refuse("rate_limited", "Too many calls in the past minute.");
     if (verb === "scope") {
       // a parent may still end what it started after its grant shrinks

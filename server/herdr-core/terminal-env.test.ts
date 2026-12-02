@@ -2,7 +2,16 @@ import { afterAll, expect, it } from "bun:test";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { coreEnvironment, coreStartEnv, envAfterCommand, forCore, loginTerminalEnv, terminalEnvFor, userTerminalEnv } from "./terminal-env.ts";
+import { coreEnvironment, coreStartEnv, envAfterCommand, forCore, loginTerminalEnv, terminalEnvFor, userTerminalEnv, withTerminalCommand } from "./terminal-env.ts";
+
+it("puts the desktop app's ovis command last on its terminals' PATH, once, after the user's own folders", () => {
+  const base = { PATH: "/usr/bin:/bin", OVIS_TERMINAL_COMMAND_DIR: "/app/cli" };
+  expect(withTerminalCommand({ PATH: "/home/me/bin:/usr/bin" }, base)).toEqual({ PATH: "/home/me/bin:/usr/bin:/app/cli" });
+  expect(withTerminalCommand({}, base)).toEqual({ PATH: "/usr/bin:/bin:/app/cli" });
+  expect(withTerminalCommand({ PATH: "/app/cli:/usr/bin" }, base)).toEqual({ PATH: "/app/cli:/usr/bin" });
+  expect(withTerminalCommand({ TERM: "x" }, { PATH: "/bin" })).toEqual({ TERM: "x" });
+  expect(withTerminalCommand({ TERM: "x" }, { PATH: "/bin", OVIS_TERMINAL_COMMAND_DIR: "relative/cli" })).toEqual({ TERM: "x" });
+});
 
 const dir = mkdtempSync(join(tmpdir(), "ovis-terminal-env-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));

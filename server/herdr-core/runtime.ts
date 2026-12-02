@@ -6,7 +6,7 @@ import { HcConnection } from "./connection.ts";
 import { spawnHcConnect } from "./hc-connect.ts";
 import { MachineScopedConnection } from "./machine-scope.ts";
 import { SeenMarker } from "./seen-label.ts";
-import { coreStartEnv, terminalEnvFor, userTerminalEnv } from "./terminal-env.ts";
+import { coreStartEnv, terminalEnvFor, userTerminalEnv, withTerminalCommand } from "./terminal-env.ts";
 import { existsSync } from "node:fs";
 import { createConnection } from "node:net";
 import { coreSocket } from "./core-socket.ts";
@@ -151,7 +151,7 @@ export async function startRuntime(stateDir: string, find: (onRefused?: (bin: st
     console.warn(`[herdr-core] terminals start without the login shell's environment: ${error instanceof Error ? error.message : String(error)}`);
     return {};
   };
-  const reading = hcMachine() === null ? terminalEnv().catch(failed) : Promise.resolve({});
+  const reading = hcMachine() === null ? terminalEnv().then((env) => withTerminalCommand(env, process.env)).catch(failed) : Promise.resolve({});
   const unix = platform !== "win32";
   try {
     // before the first `hc connect`: the plugin's or a service's PATH may not hold hc, or hold another one

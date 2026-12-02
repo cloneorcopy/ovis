@@ -51,16 +51,20 @@ Each call rides on Ovis's own calls (`server/agent-tools/fap-face.ts`), so every
   connects to the browser's own endpoint with that pane's grant, the one a browser tool of the
   agent's would use, so the caller sees and drives only its own tabs, they show under its pane in the
   Browser panel, a tab a person took waits for them, and the block list holds. The pane is the run's
-  for a token, or the proved pane for a process hc started (Linux), whatever Let agents call other
+  for a token (an agent Ovis starts, while agent tools are on: its token goes when they are turned
+  off), or the proved pane for a process hc started (Linux and macOS), whatever Let agents call other
   agents says: the Built-in browser setting is their switch (`ovis_code: browser_off`), and a
-  Browser tool of None for the caller's agent refuses them (`not_granted`). A snapshot is the page's
-  accessibility tree as an outline whose refs (`e12`) the acting calls take; a ref from an older
-  outline is `not_found` (`stale_ref`). Page text and evaluate results are the page's untrusted
-  text. A screenshot is written to a file only the user reads (its `path`; the MCP door also sends
-  the picture). A pane makes at most 120 browser calls a minute, counted apart from the agent calls.
-  Not offered: another PC's agent's runs, a server on another machine of herdr-core, Windows, and on
-  macOS a process with no token (its pane cannot be proved there). Neither file uploads, dialogs,
-  frames inside the page nor the console are offered yet.
+  Browser tool of None for the caller's agent (the run's, or the one detected in the pane) refuses
+  them (`not_granted`). A pane's own grant lasts as long as the pane. A snapshot is the page's
+  accessibility tree as an outline whose refs (`e12`) the acting calls take; refs are never reused
+  for one grant, and a ref that is not in the last outline of the tab acted on is `not_found`
+  (`stale_ref`). Calls of one pane run one after another; one whose caller gave up before its turn
+  does nothing (`given_up`). Page text, titles and evaluate results and errors are the page's
+  untrusted text. A screenshot is written to a file only the user reads (its `path`; the MCP door
+  also sends the picture). A pane makes at most 120 browser calls a minute, counted apart from the
+  agent calls. Not offered: another PC's agent's runs, a server on another machine of herdr-core,
+  and Windows (`ovis browser` says so). Neither file uploads, dialogs, frames inside the page nor
+  the console are offered yet.
 - **Extra event lines** ([Events][events]): Ovis's facts keep their own kinds (`session_opened`, `state`,
   `session_closed`, `report`, `claimed`, `missed`, `heartbeat`), with `epoch` and the rest under
   `ovis`. A stream armed with `until_idle` also ends when the child waits on a person or on its

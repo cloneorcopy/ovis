@@ -226,7 +226,7 @@ function builtInOwners(tokensDir: string): { key: string; pane: string }[] {
 function dropBuiltInKey(host: BuiltInBrowserHost, key: string): void {
   builtInPending.delete(key);
   builtInGrantedAt.delete(key);
-  for (const name of [`${key}.token`, `${key}.pane`]) rmSync(join(host.tokensDir, name), { force: true });
+  for (const name of [`${key}.token`, `${key}.pane`, `${key}.born`]) rmSync(join(host.tokensDir, name), { force: true });
   if (!browserTools) return;
   let configs: string[];
   try {
@@ -237,11 +237,14 @@ function dropBuiltInKey(host: BuiltInBrowserHost, key: string): void {
   for (const name of configs) if (name.endsWith(`-${key}.json`) || name.endsWith(`-${key}.js`)) rmSync(join(browserTools.dir, name), { force: true });
 }
 
-/** Takes back a pane's token for the built-in browser: its agent's calls stop being answered at once. */
-export function forgetBuiltInBrowserToken(paneId: string): void {
+/**
+ * Takes back a pane's token for the built-in browser: its agent's calls stop being answered at once. `agentOnly` (its agent
+ * ended, the pane stays) keeps the grant the pane's own processes hold (TERMINAL_GRANT), which goes with the pane.
+ */
+export function forgetBuiltInBrowserToken(paneId: string, agentOnly = false): void {
   const host = browserTools?.builtIn;
   if (!host) return;
-  for (const { key, pane } of builtInOwners(host.tokensDir)) if (pane === paneId) dropBuiltInKey(host, key);
+  for (const { key, pane } of builtInOwners(host.tokensDir)) if (pane === paneId && !(agentOnly && key.startsWith(`${TERMINAL_GRANT}-`))) dropBuiltInKey(host, key);
 }
 
 /**
@@ -319,9 +322,11 @@ export function browserCallsRefusal(kind: string): "off" | "not_chosen" | "unrea
 /**
  * The grant the browser calls drive `paneId`'s tabs with: the one its agent already holds (so the calls and a browser
  * tool of its own drive the same tabs), else one issued now, named for `kind`, which follows the pane as a launch's does.
+ * `born`, when hc made the pane: a pane's own grant (TERMINAL_GRANT) made for an earlier pane at that address (hc gave
+ * it again after a restart) is taken back, never handed on. `agent`, the agent detected in the pane: its choice applies.
  */
-export function browserGrantForPane(kind: string, paneId: string): { key: string; url: string; token: string } | "off" | "not_chosen" | "unreachable" {
-  const refusal = browserCallsRefusal(kind);
+export function browserGrantForPane(kind: string, paneId: string, { born, agent }: { born?: number; agent?: string } = {}): { key: string; url: string; token: string } | "off" | "not_chosen" | "unreachable" {
+  const refusal = browserCallsRefusal(agent ?? kind);
   if (refusal !== null) return refusal;
   const host = browserTools!.builtIn!, url = doorUrl(host);
   if (url === null || !BROWSER_PANE_ID.test(paneId)) return "unreachable";
@@ -333,13 +338,27 @@ export function browserGrantForPane(kind: string, paneId: string): { key: string
       return null;
     }
   };
+  const bornOf = (key: string): string | null => {
+    try {
+      return readFileSync(join(host.tokensDir, `${key}.born`), "utf8").trim();
+    } catch {
+      return null;
+    }
+  };
   for (const { key, pane } of builtInOwners(host.tokensDir)) {
-    const token = pane === paneId ? tokenOf(key) : null;
+    if (pane !== paneId) continue;
+    if (born !== undefined && key.startsWith(`${TERMINAL_GRANT}-`) && bornOf(key) !== String(born)) {
+      dropBuiltInKey(host, key);
+      continue;
+    }
+    const token = tokenOf(key);
     if (token !== null) return { key, url, token };
   }
   const issued = builtInLaunch(host, kind, paneId);
   const token = issued === null ? null : tokenOf(issued.key);
-  return issued === null || token === null ? "unreachable" : { key: issued.key, url, token };
+  if (issued === null || token === null) return "unreachable";
+  if (born !== undefined) writeAnew(join(host.tokensDir, `${issued.key}.born`), String(born));
+  return { key: issued.key, url, token };
 }
 
 /** a launch's token taken back, with what was made for it */

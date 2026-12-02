@@ -180,12 +180,26 @@ describe("the built-in browser as an agent's browser tool", () => {
     expect(browserGrantForPane("terminal", "p2")).not.toEqual(shell);
   });
 
+  it("keeps a pane's own grant past its agent's exit and for that pane only, never for a later pane at its address", () => {
+    host(true);
+    const first = browserGrantForPane("terminal", "p4", { born: 100 });
+    if (typeof first !== "object") throw new Error("no grant: " + first);
+    expect(browserGrantForPane("terminal", "p4", { born: 100 })).toEqual(first);
+    forgetBuiltInBrowserToken("p4", true);
+    expect(browserGrantForPane("terminal", "p4", { born: 100 })).toEqual(first);
+    const later = browserGrantForPane("terminal", "p4", { born: 200 });
+    expect(typeof later === "object" && later.key).not.toBe(first.key);
+    forgetBuiltInBrowserToken("p4");
+    expect(browserGrantForPane("terminal", "p4", { born: 200 })).not.toEqual(later);
+  });
+
   it("refuses the browser calls while the browser is off or the agent's choice is None", () => {
     host(false);
     expect(browserGrantForPane("terminal", "p2")).toBe("off");
     const { dir } = host(true);
     readBrowserToolSetting(() => ({ codex: "none" }), join(dir, "browser tools"), { door: join(dir, "cdp.json"), enabled: () => true, tokensDir: join(dir, "browser-tokens"), command: ["/opt/ovis/ovis-server", "browser-cdp"] });
     expect(browserGrantForPane("codex", "p3")).toBe("not_chosen");
+    expect(browserGrantForPane("terminal", "p3", { agent: "codex" })).toBe("not_chosen");
     expect(typeof browserGrantForPane("claude", "p3")).toBe("object");
   });
 

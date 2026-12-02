@@ -20,6 +20,10 @@ type Json = Record<string, unknown>;
 export interface BrowserCaller {
   readonly pane: string;
   readonly kind: string;
+  /** the agent running in the pane, whose Browser tool choice applies, where it is known (a pane hc started) */
+  readonly agent?: string;
+  /** when hc made the pane: a pane given an earlier pane's address after a restart is not that pane */
+  readonly born?: number;
 }
 /** the endpoint (`http://127.0.0.1:<port>`) and the token of a pane's grant (agent-launch.ts browserGrantForPane) */
 export interface BrowserGrant {
@@ -78,7 +82,7 @@ const text = (value: unknown, max = NAME_CHARS): string => {
  * node. Ignored and nameless plain nodes are told as their children; a text that only repeats its parent's name is
  * left out. Cut at OUTLINE_BYTES.
  */
-export function outline(nodes: readonly AxNode[]): { text: string; refs: Map<string, number>; truncated: boolean } {
+export function outline(nodes: readonly AxNode[], first = 1): { text: string; refs: Map<string, number>; truncated: boolean } {
   const byId = new Map(nodes.map((node) => [node.nodeId, node]));
   const root = nodes.find((node) => node.parentId === undefined || !byId.has(node.parentId));
   const lines: string[] = [];
@@ -112,7 +116,7 @@ export function outline(nodes: readonly AxNode[]): { text: string; refs: Map<str
       line += value === true || value === "true" ? ` [${state}]` : ` [${state}=${text(value, 40)}]`;
     }
     if (node.backendDOMNodeId !== undefined) {
-      const ref = `e${refs.size + 1}`;
+      const ref = `e${first + refs.size}`;
       refs.set(ref, node.backendDOMNodeId);
       line += ` [ref=${ref}]`;
     }
@@ -137,11 +141,13 @@ const KEYS: Record<string, { code: number; text?: string; codeName?: string }> =
 
 /** a key or chord (`Enter`, `Control+a`, `Shift+Tab`) as CDP's key events: keyDown then keyUp; null when it is not one */
 export function keyEvents(chord: string): Json[] | null {
-  const parts = chord.split("+");
-  const key = parts.pop();
+  // a chord's last key may be + itself (`+`, `Shift++`)
+  const literalPlus = chord.endsWith("+");
+  const parts = (literalPlus ? chord.slice(0, -1) : chord).split("+");
+  const key = literalPlus ? "+" : parts.pop();
   if (key === undefined || key === "") return null;
   let modifiers = 0;
-  for (const part of parts) {
+  for (const part of literalPlus ? parts.filter((each) => each !== "") : parts) {
     const bit = MODIFIERS[part];
     if (bit === undefined) return null;
     modifiers |= bit;
@@ -162,7 +168,7 @@ export function keyEvents(chord: string): Json[] | null {
 /** an address as typed (`example.com`, `localhost:3000`) as one with its scheme */
 export function webAddress(typed: string): string {
   const trimmed = typed.trim();
-  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) && !/^(localhost|[\d.]+|\[[0-9a-f:]+\]):\d/i.test(trimmed)) return trimmed;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) || /^(about|data|blob|javascript|mailto|file):/i.test(trimmed)) return trimmed;
   return /^(localhost|127\.|\[::1\])/i.test(trimmed) ? `http://${trimmed}` : `https://${trimmed}`;
 }
 
@@ -173,7 +179,9 @@ const SELECT_ALL = `function () {
 }`;
 const CHOOSE = `function (values) {
   if (!(this instanceof HTMLSelectElement)) return -1;
-  const wanted = [...this.options].filter((option) => values.includes(option.value) || values.includes(option.label.trim()) || values.includes(option.text.trim()));
+  // each value names an option by its value first, else by its label
+  const options = [...this.options];
+  const wanted = [...new Set(values.map((value) => options.find((option) => option.value === value) ?? options.find((option) => option.label.trim() === value || option.text.trim() === value)).filter(Boolean))];
   if (wanted.length === 0) return 0;
   // a single choice is set by its index: clearing its option first would let the browser choose the first one again
   if (this.multiple) for (const option of this.options) option.selected = wanted.includes(option);
@@ -185,16 +193,28 @@ const CHOOSE = `function (values) {
 
 interface Tab {
   sessionId: string;
-  refs: Map<string, number>;
+  /** the tab's main frame: only its loads end a wait */
+  frame: string;
 }
 
-/** one grant's connection: its tabs as this caller attached them, the one it acts on, and its last outline's refs */
+/**
+ * What a grant keeps across its connections (one ends when idle, the next opens on the next call): the tab it acts on,
+ * and each tab's refs of its last outline, numbered on from every earlier outline's, so a ref of an older outline or of
+ * another tab names nothing
+ */
+interface Kept {
+  current: string | null;
+  nextRef: number;
+  refs: Map<string, Map<string, number>>;
+}
+
+/** one grant's connection: its tabs' sessions, its calls one after another, and how many are under way */
 class Driver {
   readonly tabs = new Map<string, Tab>();
-  current: string | null = null;
   tail: Promise<unknown> = Promise.resolve();
   timer: ReturnType<typeof setTimeout> | null = null;
-  constructor(readonly client: CdpClient, readonly token: string) {}
+  busy = 0;
+  constructor(readonly client: CdpClient, readonly token: string, readonly kept: Kept) {}
 }
 
 const failure = (code: string, message: string, next: string, ovis: string, extra: Json = {}): Failure => fail(code, message, next, { ovis_code: ovis, ...extra });
@@ -207,8 +227,11 @@ const REFUSED: Record<BrowserRefusal, Failure> = {
 
 export class BrowserCalls {
   private drivers = new Map<string, Driver>();
+  private connecting = new Map<string, Promise<Driver>>();
+  private kept = new Map<string, Kept>();
   private shot = 0;
   private calls = new Map<string, number[]>();
+  private closed = false;
 
   constructor(private options: BrowserCallsOptions) {}
 
@@ -217,7 +240,8 @@ export class BrowserCalls {
   }
 
   /** one call by `caller`; its arguments were checked against its schema (fap_calls) */
-  async call(caller: BrowserCaller, name: string, params: Json, now = Date.now()): Promise<Json | Failure> {
+  async call(caller: BrowserCaller, name: string, params: Json, signal?: AbortSignal, now = Date.now()): Promise<Json | Failure> {
+    for (const [pane, times] of this.calls) if (!times.some((at) => at > now - 60_000)) this.calls.delete(pane);
     const recent = (this.calls.get(caller.pane) ?? []).filter((at) => at > now - 60_000);
     if (recent.length >= BROWSER_CALLS_PER_MINUTE) return failure("scope_denied", "Too many browser calls in the past minute.", "Wait a minute, then call again.", "rate_limited");
     this.calls.set(caller.pane, [...recent, now]);
@@ -229,27 +253,53 @@ export class BrowserCalls {
     } catch (error) {
       return this.failed(grant.key, error);
     }
-    const run = driver.tail.then(() => this.act(driver, name, params));
+    if (driver.timer) clearTimeout(driver.timer);
+    driver.busy++;
+    // a call waits behind the grant's earlier ones: it runs only if its caller still waits and may still browse
+    const run = driver.tail.then(() => {
+      if (signal?.aborted) return failure("device_unavailable", "The call was given up before it ran: nothing was done.", "Call again if it is still wanted.", "given_up");
+      const refusal = this.options.refusal(caller.agent ?? caller.kind);
+      return refusal === null ? this.act(driver, name, params) : REFUSED[refusal];
+    });
     driver.tail = run.catch(() => undefined);
     try {
       return await run;
     } catch (error) {
       return this.failed(grant.key, error);
     } finally {
-      this.idle(grant.key, driver);
+      if (--driver.busy === 0) this.idle(grant.key, driver);
     }
   }
 
   close(): void {
+    this.closed = true;
     for (const [key, driver] of this.drivers) this.drop(key, driver);
   }
 
-  private async driver(grant: BrowserGrant): Promise<Driver> {
+  /** the grant's connection: the one open, else one opened now, once however many calls ask at the same time */
+  private driver(grant: BrowserGrant): Promise<Driver> {
     const known = this.drivers.get(grant.key);
-    if (known && !known.client.closed && known.token === grant.token) return known;
+    if (known && !known.client.closed && known.token === grant.token) return Promise.resolve(known);
     if (known) this.drop(grant.key, known);
+    const opening = this.connecting.get(grant.key);
+    if (opening) return opening;
+    const connected = this.connect(grant).finally(() => this.connecting.delete(grant.key));
+    this.connecting.set(grant.key, connected);
+    return connected;
+  }
+
+  private async connect(grant: BrowserGrant): Promise<Driver> {
     const client = await CdpClient.connect(grant.url, grant.token);
-    const driver = new Driver(client, grant.token);
+    if (this.closed) {
+      client.close();
+      throw new CdpClosed("Ovis is stopping.");
+    }
+    let kept = this.kept.get(grant.key);
+    if (!kept) {
+      kept = { current: null, nextRef: 1, refs: new Map() };
+      this.kept.set(grant.key, kept);
+    }
+    const driver = new Driver(client, grant.token, kept);
     client.whenClosed(() => { if (this.drivers.get(grant.key) === driver) this.drop(grant.key, driver); });
     // a tab closed by the person or the page drops out of the caller's view at once
     client.listen((event) => {
@@ -277,18 +327,21 @@ export class BrowserCalls {
     if (error instanceof CdpClosed) {
       const driver = this.drivers.get(key);
       if (driver) this.drop(key, driver);
+      this.kept.delete(key);
       return failure("device_unavailable", `The Ovis browser is not answering: ${error.message}`, "Call again; if it keeps failing, the person checks the Built-in browser in Ovis's Settings.", "browser_unreachable", { reason: "delivery_unknown" });
     }
     if (error instanceof CdpTimeout) {
       return failure("device_unavailable", `${error.message} A person may have taken control of this tab in Ovis.`, "Take a snapshot before acting again.", "browser_timeout", { reason: "delivery_unknown" });
     }
     const message = error instanceof Error ? error.message : String(error);
+    // the desktop app's one refusal of a new tab names both reasons
+    if (/blocked/i.test(message) && /most tabs/i.test(message)) return failure("scope_denied", message, "Close a tab you no longer need (ovis_browser_tabs) and open it once more; if it is refused again, the person blocked this site in Ovis.", "not_opened");
     if (/blocked/i.test(message)) return failure("scope_denied", message, "Do not retry: the person blocked this site in Ovis.", "blocked");
     if (/most tabs/i.test(message)) return failure("scope_denied", message, "Close a tab you no longer need (ovis_browser_tabs).", "tab_limit");
     if (/taken control/i.test(message)) return failure("scope_denied", message, "A person holds this tab: leave it to them.", "taken_over");
     if (/No such target|No session/i.test(message)) {
       const driver = this.drivers.get(key);
-      if (driver) { driver.tabs.clear(); driver.current = null; }
+      if (driver) { driver.tabs.clear(); driver.kept.current = null; }
       return failure("not_found", "That tab is no longer open.", "List your tabs with ovis_browser_tabs.", "tab_gone");
     }
     return failure("unsupported", message, "Take a snapshot and try another way.", "browser_refused");
@@ -306,7 +359,7 @@ export class BrowserCalls {
     const tab = await this.tab(driver);
     if (isFailure(tab)) return tab;
     const [id, at] = tab;
-    const node = (ref: unknown): number | Failure => at.refs.get(String(ref)) ?? failure("not_found", `No element ${String(ref)} in your last snapshot of this page.`, "Take a new snapshot (ovis_browser_snapshot) and use its refs.", "stale_ref");
+    const node = (ref: unknown): number | Failure => driver.kept.refs.get(id)?.get(String(ref)) ?? failure("not_found", `No element ${String(ref)} in your last snapshot of this page.`, "Take a new snapshot (ovis_browser_snapshot) and use its refs.", "stale_ref");
     const send = (method: string, args: Json = {}) => driver.client.send(method, args, at.sessionId);
     switch (name) {
       case "ovis_browser_back": {
@@ -371,7 +424,7 @@ export class BrowserCalls {
       case "ovis_browser_evaluate": {
         const answer = await send("Runtime.evaluate", { expression: String(params["expression"]), returnByValue: true, awaitPromise: true, userGesture: true, timeout: 10_000 }) as { result?: { value?: unknown; description?: string }; exceptionDetails?: { exception?: { description?: string }; text?: string } };
         const page = await this.state(driver, [id, at], false);
-        if (answer.exceptionDetails) return { kind: "ok", ...page, error: text(answer.exceptionDetails.exception?.description ?? answer.exceptionDetails.text, 2000) };
+        if (answer.exceptionDetails) return { kind: "ok", ...page, error: untrusted("page", text(answer.exceptionDetails.exception?.description ?? answer.exceptionDetails.text, 2000)) };
         const json = JSON.stringify(answer.result?.value ?? null) ?? "null";
         const cut = Buffer.byteLength(json) > RESULT_BYTES;
         return { kind: "ok", ...page, result: untrusted("page", cut ? Buffer.from(json).subarray(0, RESULT_BYTES).toString("utf8") : json), ...(cut ? { truncated: true } : {}) };
@@ -390,9 +443,10 @@ export class BrowserCalls {
     const { targetInfos } = await driver.client.send("Target.getTargets") as { targetInfos?: { targetId: string; type: string }[] };
     const open = (targetInfos ?? []).filter((info) => info.type === "page").map((info) => info.targetId);
     for (const id of [...driver.tabs.keys()]) if (!open.includes(id)) driver.tabs.delete(id);
-    const id = driver.current !== null && open.includes(driver.current) ? driver.current : open.at(-1) ?? null;
+    for (const id of [...driver.kept.refs.keys()]) if (!open.includes(id)) driver.kept.refs.delete(id);
+    const id = driver.kept.current !== null && open.includes(driver.kept.current) ? driver.kept.current : open.at(-1) ?? null;
     if (id === null) return failure("not_found", "You have no tab open in the Ovis browser.", "Open one with ovis_browser_open.", "no_tab");
-    driver.current = id;
+    driver.kept.current = id;
     return [id, await this.attach(driver, id)];
   }
 
@@ -401,7 +455,8 @@ export class BrowserCalls {
     if (known) return known;
     const { sessionId } = await driver.client.send("Target.attachToTarget", { targetId: id, flatten: true }) as { sessionId: string };
     await driver.client.send("Page.enable", {}, sessionId);
-    const tab: Tab = { sessionId, refs: new Map() };
+    const { frameTree } = await driver.client.send("Page.getFrameTree", {}, sessionId) as { frameTree?: { frame?: { id?: string } } };
+    const tab: Tab = { sessionId, frame: frameTree?.frame?.id ?? "" };
     driver.tabs.set(id, tab);
     return tab;
   }
@@ -410,7 +465,7 @@ export class BrowserCalls {
     const existing = newTab ? null : await this.tab(driver);
     if (existing === null || isFailure(existing)) {
       const { targetId } = await driver.client.send("Target.createTarget", { url }) as { targetId: string };
-      driver.current = targetId;
+      driver.kept.current = targetId;
       const tab = await this.attach(driver, targetId);
       await this.loaded(driver, tab);
       return this.state(driver, [targetId, tab], true);
@@ -431,22 +486,23 @@ export class BrowserCalls {
     const list = async (): Promise<Json> => {
       const { targetInfos } = await driver.client.send("Target.getTargets") as { targetInfos?: { targetId: string; type: string; url: string; title: string }[] };
       const pages = (targetInfos ?? []).filter((info) => info.type === "page");
-      return { kind: "ok", tabs: pages.map((info) => ({ tab: info.targetId, url: info.url, title: untrusted("page", info.title), current: info.targetId === driver.current })) };
+      return { kind: "ok", tabs: pages.map((info) => ({ tab: info.targetId, url: info.url, title: untrusted("page", info.title), current: info.targetId === driver.kept.current })) };
     };
     if (action === "list") return list();
     if (action === "new") return this.open(driver, params["url"] === undefined ? "about:blank" : webAddress(String(params["url"])), true);
-    const wanted = typeof params["tab"] === "string" ? params["tab"] : action === "close" ? driver.current : null;
+    const wanted = typeof params["tab"] === "string" ? params["tab"] : action === "close" ? driver.kept.current : null;
     if (wanted === null) return failure("invalid_arguments", "Name the tab.", "Pass tab, from ovis_browser_tabs with action list.", "no_tab");
     const { targetInfos } = await driver.client.send("Target.getTargets") as { targetInfos?: { targetId: string; type: string }[] };
     if (!(targetInfos ?? []).some((info) => info.targetId === wanted && info.type === "page")) return failure("not_found", "That tab is not one of yours.", "List your tabs with ovis_browser_tabs.", "tab_gone");
     if (action === "select") {
-      driver.current = wanted;
+      driver.kept.current = wanted;
       const tab = await this.attach(driver, wanted);
       return this.state(driver, [wanted, tab], true);
     }
     const { success } = await driver.client.send("Target.closeTarget", { targetId: wanted }) as { success?: boolean };
     driver.tabs.delete(wanted);
-    if (driver.current === wanted) driver.current = null;
+    driver.kept.refs.delete(wanted);
+    if (driver.kept.current === wanted) driver.kept.current = null;
     return success === false ? failure("not_found", "That tab is not one of yours.", "List your tabs with ovis_browser_tabs.", "tab_gone") : list();
   }
 
@@ -456,17 +512,24 @@ export class BrowserCalls {
     const page: Json = { tab: id, url: result?.value?.url ?? "", title: untrusted("page", text(result?.value?.title, 500)) };
     if (!outlined) return page;
     const { nodes } = await driver.client.send("Accessibility.getFullAXTree", {}, tab.sessionId) as { nodes?: AxNode[] };
-    const told = outline(nodes ?? []);
-    tab.refs = told.refs;
+    const told = outline(nodes ?? [], driver.kept.nextRef);
+    driver.kept.nextRef += told.refs.size;
+    driver.kept.refs.set(id, told.refs);
     return { kind: "ok", ...page, snapshot: untrusted("page", told.text), ...(told.truncated ? { truncated: true } : {}) };
   }
 
   private async centre(driver: Driver, tab: Tab, backendNodeId: number): Promise<{ x: number; y: number } | Failure> {
     await driver.client.send("DOM.scrollIntoViewIfNeeded", { backendNodeId }, tab.sessionId).catch(() => undefined);
     const { quads } = await driver.client.send("DOM.getContentQuads", { backendNodeId }, tab.sessionId).catch(() => ({ quads: [] })) as { quads?: number[][] };
-    const quad = quads?.find((each) => each.length === 8);
-    if (!quad) return failure("not_found", "That element is not on screen (hidden, or gone from the page).", "Take a new snapshot (ovis_browser_snapshot).", "not_visible");
-    return { x: (quad[0]! + quad[2]! + quad[4]! + quad[6]!) / 4, y: (quad[1]! + quad[3]! + quad[5]! + quad[7]!) / 4 };
+    const { cssLayoutViewport: view } = await driver.client.send("Page.getLayoutMetrics", {}, tab.sessionId) as { cssLayoutViewport?: { clientWidth: number; clientHeight: number } };
+    // the part of a box of the element inside the viewport: a click lands only there
+    for (const quad of quads?.filter((each) => each.length === 8) ?? []) {
+      const xs = [quad[0]!, quad[2]!, quad[4]!, quad[6]!], ys = [quad[1]!, quad[3]!, quad[5]!, quad[7]!];
+      const left = Math.max(0, Math.min(...xs)), right = Math.min(view?.clientWidth ?? Infinity, Math.max(...xs));
+      const top = Math.max(0, Math.min(...ys)), bottom = Math.min(view?.clientHeight ?? Infinity, Math.max(...ys));
+      if (right > left && bottom > top) return { x: (left + right) / 2, y: (top + bottom) / 2 };
+    }
+    return failure("not_found", "That element is not on screen (hidden, or gone from the page).", "Take a new snapshot (ovis_browser_snapshot).", "not_visible");
   }
 
   /** runs an act, then, when it started a page load in the tab, waits for that load (at most loadMs) */
@@ -474,8 +537,9 @@ export class BrowserCalls {
     const started = Promise.withResolvers<boolean>(), stopped = Promise.withResolvers<void>();
     const off = driver.client.listen((event: CdpEvent) => {
       if (event.sessionId !== tab.sessionId) return;
-      if (event.method === "Page.frameStartedLoading" || event.method === "Page.frameRequestedNavigation") started.resolve(true);
-      if (event.method === "Page.loadEventFired" || event.method === "Page.frameStoppedLoading") stopped.resolve();
+      const main = event.params["frameId"] === tab.frame;
+      if (event.method === "Page.frameStartedLoading" && main) started.resolve(true);
+      if (event.method === "Page.loadEventFired" || (event.method === "Page.frameStoppedLoading" && main)) stopped.resolve();
     });
     const timers: ReturnType<typeof setTimeout>[] = [];
     const within = <T>(ms: number, value: T) => new Promise<T>((done) => { timers.push(setTimeout(() => done(value), ms)); });
