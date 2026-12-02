@@ -189,11 +189,14 @@ between releases do not reach them. Remote-PC runtime bundles are versioned sepa
   ([#5146](https://github.com/devswha/ovis/pull/5146))
 - From your phone or another PC, watch an agent's tab of that browser live and take control of it:
   clicks, typing (Korean and other composed input included), copy and paste, and files for the
-  page's file picker. The agent waits while you hold the tab and goes on once you stop.
-  ([#5146](https://github.com/devswha/ovis/pull/5146))
+  page's file picker, and the pointer's hover. The agent waits while you hold the tab and goes on once
+  you stop. Only a device paired with that PC can take a tab: one let in by the open LAN or Portal
+  cannot.
+  ([#5146](https://github.com/devswha/ovis/pull/5146), [#5180](https://github.com/devswha/ovis/pull/5180))
 - What an agent's tab downloads stays on that PC and is listed under Results in the right panel,
-  where any device that may read the PC's files can save it.
-  ([#5146](https://github.com/devswha/ovis/pull/5146))
+  where any device that may read the PC's files can save it. A file too large to save through the
+  relay says so, to be saved on that PC instead.
+  ([#5146](https://github.com/devswha/ovis/pull/5146), [#5180](https://github.com/devswha/ovis/pull/5180))
 
 ### Changed
 - Add a connection shows each thing in one place: the six-digit code under **Pair with a code**, made
