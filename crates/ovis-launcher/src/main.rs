@@ -28,8 +28,6 @@ use std::time::{Duration, Instant};
 const USAGE: &str = "Usage: ovis-launcher PLAN-COMMAND [ARGS...]   (the server's launch-plan entry: `bun <root>/server/launch-plan.ts` or `<root>/ovis-server launch-plan`)";
 /// What OVIS_LAUNCHER_PROTOCOL tells the server: a server of a later release keeps speaking this one to an older launcher.
 const PROTOCOL: &str = "1";
-/// A bridge that saved a runtime choice can ask to be started again with its exit status instead of IPC.
-const RUNTIME_RESTART_EXIT: i32 = 76;
 const READY_WITHIN: Duration = Duration::from_secs(20);
 /// The server drains for up to 2 s before it exits (server/index.ts); past this it is killed.
 const STOP_GRACE: Duration = Duration::from_secs(6);
@@ -61,7 +59,6 @@ struct Plan {
     probe: String,
     /// herdr's socket (a named pipe on Windows): a server on herdr that cannot reach it yet is ready on its own answer
     herdr: String,
-    runtime_file: Option<PathBuf>,
     argv: Vec<String>,
     env: Vec<(String, String)>,
     release: Release,
@@ -99,21 +96,11 @@ fn parse_plan(output: &[u8]) -> Result<Plan, String> {
         state_dir: PathBuf::from(text(&value, "state_dir")?),
         probe: text(&value, "probe")?,
         herdr: text(&value, "herdr")?,
-        runtime_file: value.get("runtime_file").and_then(Value::as_str).map(PathBuf::from),
         argv,
         env,
         release: release_of(&value, "release")?,
         source: release_of(&value, "source")?,
     })
-}
-
-fn switch_after_exit(plan: &Plan, status: ExitStatus) -> Option<String> {
-    if status.code() != Some(RUNTIME_RESTART_EXIT) {
-        return None;
-    }
-    let file = fs::File::open(plan.runtime_file.as_ref()?).ok()?;
-    let saved: Value = serde_json::from_reader(file.take(LINE_LIMIT)).ok()?;
-    saved.get("id").and_then(Value::as_str).map(str::to_owned)
 }
 
 fn random_hex(bytes: usize) -> String {
@@ -173,8 +160,10 @@ fn accept_channel(generation: u64, listener: TcpListener, token: String, closed:
             }
         };
         let _ = stream.set_nonblocking(false);
-        let _ = stream.set_read_timeout(Some(HELLO_WITHIN));
         let Ok(reading) = stream.try_clone() else { continue };
+        // on the handle that reads: on Windows a cloned socket keeps a timeout of its own, and one left there ends this
+        // channel after any quiet spell longer than the hello's, every message after it (a runtime switch, an update) lost
+        let _ = reading.set_read_timeout(Some(HELLO_WITHIN));
         let mut reader = BufReader::new(reading);
         let mut hello = String::new();
         if (&mut reader).take(LINE_LIMIT).read_line(&mut hello).is_err() {
@@ -187,7 +176,7 @@ fn accept_channel(generation: u64, listener: TcpListener, token: String, closed:
         if !token_ok {
             continue;
         }
-        let _ = stream.set_read_timeout(None);
+        let _ = reader.get_ref().set_read_timeout(None);
         let Ok(writing) = stream.try_clone() else { continue };
         if events.send(Event::Connected(generation, writing)).is_err() {
             return;
@@ -320,11 +309,6 @@ impl Launcher {
             .env("OVIS_LAUNCHER_PROTOCOL", PROTOCOL)
             .env_remove("NODE_CHANNEL_FD")
             .stdin(Stdio::null());
-        if self.plan.runtime_file.is_some() {
-            command.env("OVIS_RUNTIME_RESTART_EXIT", RUNTIME_RESTART_EXIT.to_string());
-        } else {
-            command.env_remove("OVIS_RUNTIME_RESTART_EXIT");
-        }
         match &self.notice {
             Some(notice) => command.env("OVIS_UPDATE_NOTICE", notice),
             None => command.env_remove("OVIS_UPDATE_NOTICE"),
@@ -416,14 +400,11 @@ impl Launcher {
                 }
                 exit(0);
             }
-            if let Some(status) = current.as_mut().and_then(Bridge::exited) {
-                if let Some(bridge) = current.take() {
-                    if let Some(id) = switch_after_exit(&self.plan, status) {
-                        current = Some(self.restart_for_runtime(bridge, &id));
-                        continue;
-                    }
+            if let Some(bridge) = current.as_mut() {
+                if let Some(status) = bridge.exited() {
                     eprintln!("Bridge exited unexpectedly ({status}).");
                     bridge.closed.store(true, Ordering::SeqCst);
+                    current = None;
                     retry_at = Some(self.crashed(&mut crashes));
                 }
             }
@@ -523,7 +504,6 @@ impl Launcher {
     fn activate(&mut self, mut bridge: Bridge, next: Release, record: Value) -> Bridge {
         let replaced = bridge.generation;
         self.stop(&mut bridge);
-        let switched_at_exit = bridge.exited().and_then(|status| switch_after_exit(&self.plan, status));
         // the new release starts without the reason an earlier update failed: it is not the release that failure restored
         self.notice = None;
         // an update that is not recorded is not taken: the next start would run the previous release, and the new
@@ -538,12 +518,12 @@ impl Launcher {
         self.collect(None, Duration::ZERO);
         // a runtime switch the replaced server asked for before it stopped, read until now: the new server started on
         // the saved choice, and a rollback puts the runtime from before it back
-        let switched = switched_at_exit.or_else(|| self
+        let switched = self
             .pending
             .iter()
             .filter(|(from, value)| *from == replaced && value.get("type").and_then(Value::as_str) == Some("runtime-restart"))
             .filter_map(|(_, value)| value.get("id").and_then(Value::as_str).map(str::to_owned))
-            .last());
+            .last();
         self.pending.retain(|(from, _)| *from != replaced);
         match outcome {
             Ok(mut started) => {

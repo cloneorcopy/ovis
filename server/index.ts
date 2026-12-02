@@ -149,8 +149,6 @@ export const SUBMIT_DEADLINE_MS = 45_000;
 const DRAFT_CLEAR_WAIT_MS = 1_500;
 const DRAFT_CLEAR_POLL_MS = 50;
 const SHUTDOWN_DRAIN_MS = 4_000;
-// The native launcher advertises this exit code only when its launch plan names the saved runtime file.
-const RUNTIME_RESTART_EXIT = 76;
 
 
 /**
@@ -1079,9 +1077,6 @@ export async function serve(): Promise<void> {
     }
   }
   let launchAccepted = process.env["OVIS_MANAGED"] !== "1";
-  let stopping = false;
-  let exitCode = 0;
-  const restartOnExit = LAUNCHED_BY_RUST && process.env["OVIS_RUNTIME_RESTART_EXIT"] === String(RUNTIME_RESTART_EXIT);
   process.on("message", (message: unknown) => {
     if (message !== null && typeof message === "object" && (message as { type?: unknown }).type === "bridge-accepted") launchAccepted = true;
   });
@@ -1142,18 +1137,7 @@ export async function serve(): Promise<void> {
   try {
     instance = createServer({ updates, ...(profile ? { profile: "machine", machineRefusal, port: Number(startEnv["PORT"] ?? 0) } : { herdrUpdate: new HerdrUpdater(), herdrCoreFacts, herdrCoreInstaller: herdrCoreInstaller(),
       launchAccepted: () => launchAccepted,
-      runtimeService: runtimeService({ stateDir, port: Number(startEnv["PORT"] || DEFAULT_PORT), serving: choice.runtime, source: choice.source, ...(fallback ? { fallback } : {}), env: startEnv, core: herdrCoreFacts, accepted: () => launchAccepted,
-        restart: (id) => {
-          if (stopping) return false;
-          if (!restartOnExit) return (LAUNCHED_BY_RUST || process.connected) && process.send?.({ type: "runtime-restart", id }) === true;
-          exitCode = RUNTIME_RESTART_EXIT;
-          // Let the switch request reply before shutdown closes its listener. The launcher normally
-          // bounds a stop; here the server owns the deadline because the launcher is waiting for its exit.
-          setImmediate(shutdown);
-          setTimeout(() => process.exit(RUNTIME_RESTART_EXIT), SHUTDOWN_DRAIN_MS + 2_000);
-          return true;
-        },
-      }) }),
+      runtimeService: runtimeService({ stateDir, port: Number(startEnv["PORT"] || DEFAULT_PORT), serving: choice.runtime, source: choice.source, ...(fallback ? { fallback } : {}), env: startEnv, core: herdrCoreFacts, accepted: () => launchAccepted, restart: (id) => process.send?.({ type: "runtime-restart", id }) }) }),
       portal, relay: createRelay, tailnet, telemetry, registerBridge: true, herdrProfiles: readHerdrProfiles, shellAgents: new ShellAgentLocator(), agentDetector: new AgentDetector({ locate: catalogLocator({ probe: defaultLoginProbe() }) }), stateDir, siblingStateDir: siblingStateDir(stateDir),
       desktopActivity: process.env["OVIS_DESKTOP_APP"] === "1",
       ...(desktopOwnerFd !== null ? { desktopOwner: desktopOwnerFdChannel(desktopOwnerFd) } : {}),
@@ -1197,6 +1181,7 @@ export async function serve(): Promise<void> {
     catch (error) { console.error("Cannot record the desktop listener:", error); }
   }
   telemetry.start();
+  let stopping = false;
   const shutdown = () => {
     if (stopping) return;
     stopping = true;
@@ -1215,7 +1200,7 @@ export async function serve(): Promise<void> {
     // herdr-core's adapter answers what the stopping server still asks meanwhile
     void Promise.all([seenDrained, Bun.sleep(2000), portal?.shutdown(), relay?.shutdown()]).then(async () => {
       await herdrCore?.stop({ drain: true });
-      process.exit(exitCode);
+      process.exit(0);
     });
   };
   process.on("SIGTERM", shutdown);

@@ -12,7 +12,7 @@ import { userHome } from "../user-home.ts";
 import { coreSocket } from "./core-socket.ts";
 import { discoverHc, type FoundHc } from "./discovery.ts";
 import type { Runtime } from "./runtime.ts";
-import { readSavedRuntime, restoreRuntime, runtimeFile, saveRuntime } from "./runtime-file.ts";
+import { readSavedRuntime, runtimeFile, saveRuntime } from "./runtime-file.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -135,7 +135,7 @@ export interface RuntimeServiceOptions {
   fallback?: "no_herdr_core" | "no_alt_runtime";
   env: Env;
   core: () => HerdrCoreFacts | undefined;
-  restart: (id: string) => boolean;
+  restart: (id: string) => void;
   platform?: NodeJS.Platform;
   managed?: boolean;
   systemAppDirs?: readonly string[];
@@ -167,13 +167,9 @@ export function runtimeService(options: RuntimeServiceOptions): RuntimeService {
       if (requested || options.accepted?.() === false) return { ok: false, status: 409, code: "runtime_switching", message: requested ? "the server is already restarting on another runtime" : "the server is still starting; switch once it is up" };
       if (now.switch_to !== target) return { ok: false, status: 409, code: "runtime_unavailable", message: target === now.serving ? `this server already serves ${target}` : `${target} is not on this PC` };
       const id = randomUUID();
-      const prior = readSavedRuntime(options.stateDir, options.port);
       saveRuntime(options.stateDir, options.port, { runtime: target, previous: options.serving, id, ...(options.source === "detected" ? { previous_detected: true } : {}) });
-      if (!options.restart(id)) {
-        restoreRuntime(options.stateDir, options.port, id, prior);
-        return { ok: false, status: 409, code: "runtime_locked", message: "this server could not ask its launcher to restart, so the runtime was not changed" };
-      }
       requested = true;
+      options.restart(id);
       return { ok: true };
     },
   };
