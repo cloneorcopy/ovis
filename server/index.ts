@@ -502,13 +502,19 @@ export function createServer(
   };
   followBrowserSetting();
   const stopFollowingBrowserSetting = preferences.subscribe(followBrowserSetting);
-  // hc's settings file is the person's own too: it is written only when they turn the setting on or off here
+  // hc's settings file is the person's own too: it takes only the choice they made here, never a default
   let restoreLostScreen = preferences.get().settings.restoreLostScreen;
+  const writeRestoreScreen = (on: unknown): void => {
+    if (typeof on === "boolean") coreRestoreScreen(on).catch((error: unknown) => console.warn(`herdr-core: restore_screen could not be written: ${error instanceof Error ? error.message : String(error)}`));
+  };
+  // a choice made once is kept in hc's file: written again at each start (nothing when it says so already), so a write
+  // that failed, or an hc updated to take the key since, ends up as the switch shows
+  writeRestoreScreen(restoreLostScreen);
   preferences.subscribe((next) => {
     const on = next.settings.restoreLostScreen;
     if (on === restoreLostScreen) return;
     restoreLostScreen = on;
-    if (typeof on === "boolean") coreRestoreScreen(on).catch((error: unknown) => console.warn(`herdr-core: restore_screen could not be written: ${error instanceof Error ? error.message : String(error)}`));
+    writeRestoreScreen(on);
   });
   const browserDoor = desktopApp ? process.env["OVIS_BROWSER_CDP"] || null : serverBrowser?.portFile ?? null;
   readBrowserToolSetting(() => preferences.get().settings.agentBrowserTools, join(stateDir, "browser tools"), {

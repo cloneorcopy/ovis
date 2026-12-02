@@ -1251,8 +1251,12 @@ export function createPushService(options: PushServiceOptions): PushService {
         const prefs = subscription.alerts ?? DEFAULT_ALERTS;
         return alertKindAllowed(prefs, "ended") && alertPcAllowed(prefs, ...pcKeys(machineId));
       });
-      if (to.length === 0 || options.inUse?.()) return;
-      await broadcast({ ...(machineId === "local" ? {} : { machine_id: machineId }), pane_id: null, title: pcKeys(machineId)[0], body: TERMINALS_LOST_NOTIFICATION_BODY, tag: pcNotificationTag(machineId), kind: "ended" }, "normal", to);
+      const hook = options.webhook?.wants("ended") === true;
+      if ((to.length === 0 && !hook) || options.inUse?.()) return;
+      const title = pcKeys(machineId)[0];
+      if (hook) options.webhook!.send({ kind: "ended", title, body: TERMINALS_LOST_NOTIFICATION_BODY, ...(machineId === "local" ? {} : { machine_id: machineId }), current: () => options.inUse?.() !== true });
+      if (to.length === 0) return;
+      await broadcast({ ...(machineId === "local" ? {} : { machine_id: machineId }), pane_id: null, title, body: TERMINALS_LOST_NOTIFICATION_BODY, tag: pcNotificationTag(machineId), kind: "ended" }, "normal", to);
     },
 
     mutesChanged() {

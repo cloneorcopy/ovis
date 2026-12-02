@@ -209,8 +209,11 @@ export async function startRuntime(stateDir: string, find: (onRefused?: (bin: st
   if (coreRuns && unix && hcMachine() === null && !coreEnvironmentFixed) {
     coreEnvironmentFixed = true;
     coreFix = reading.then(async () => {
-      const login = answeredTerminalEnv(hcEnv() ?? process.env);
-      if (login === null || connection !== hc) return;
+      const source = hcEnv() ?? process.env;
+      const read = answeredTerminalEnv(source);
+      if (read === null || connection !== hc) return;
+      // the read keeps only what differs from this server's own: a PATH it left out is this server's
+      const login = { ...(source["PATH"] ? { PATH: source["PATH"] } : {}), ...read };
       if (await fixCoreEnvironment(hc, login)) console.log("[herdr-core] restarted the running core with the login shell's PATH and colour; its programs kept running");
     }).catch((error: unknown) => console.warn(`[herdr-core] the running core's environment could not be fixed: ${error instanceof Error ? error.message : String(error)}`));
   }
